@@ -7,7 +7,12 @@ import {
     createStellarSurfaceUniforms, updateStellarSurfaceUniforms,
     thermalPalette, THERMAL_PALETTE_MIN_K, THERMAL_PALETTE_MAX_K, THERMAL_PALETTE_SIZE,
 } from '../../src/rendering/stellarAppearance';
-import { RemnantPhase } from '../../src/simulation/phases/RemnantPhase';
+import {
+    RemnantPhase, BLACK_HOLE_PRESETS, DEFAULT_BLACK_HOLE_PRESET, BH_MAX_SPIN,
+    kerrIscoRadius, kerrHorizonRadius, blackHoleImpactParameter, blackHoleEmissionRadius,
+    novikovThorneShape, novikovThorneTemperatureRatio, blackHoleDiskRedshift,
+    kerrShadowProfile, BH_SHADOW_PROFILE_SAMPLES,
+} from '../../src/simulation/phases/RemnantPhase';
 import { DEFAULT_CONSTANTS } from '../../src/types/physics';
 
 const source = (path: string) => readFileSync(path, 'utf8');
@@ -73,14 +78,100 @@ test('F17: both black-hole disk images share the temperature palette and shadow 
     const wrap = phase.blackHoleGroup.getObjectByName('bhWrap') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
     for (const mesh of [disk, wrap]) {
         assert.equal(mesh.material.uniforms.uThermalPalette.value, thermalPalette);
-        assert.ok(mesh.material.fragmentShader.includes('pow(max(dist / uInner, 1.0), -0.75) * freqShift'));
-        assert.ok(mesh.material.fragmentShader.includes('float beaming = pow(delta, 3.2)'));
+        // One g drives colour and brightness; the primary and the wrap
+        // image run the same evaluation so the over/under arcs match.
+        assert.ok(mesh.material.fragmentShader.includes('float temperatureK = uPeakTemperatureK * tRatio * freqShift'));
+        assert.ok(mesh.material.fragmentShader.includes('float beaming = pow(doppler, 3.0)'));
         assert.ok(mesh.material.fragmentShader.includes('smoothstep(uInner, uInner + 0.05, dist)'));
     }
     assert.equal(disk.scale.x, wrap.scale.x);
     assert.equal(disk.material.blending, THREE.NormalBlending);
     phase.dispose();
     assert.equal(parent.children.length, 0);
+});
+
+// Gargantua report, Phase 1: fake Kerr on the existing disk + wrap images.
+const near = (actual: number, expected: number, tol: number, label: string) =>
+    assert.ok(Math.abs(actual - expected) <= tol, `${label}: ${actual} vs ${expected}`);
+
+test('F17: Kerr ISCO and horizon follow Bardeen-Press-Teukolsky', () => {
+    near(kerrIscoRadius(0), 6, 1e-9, 'ISCO a=0');
+    near(kerrIscoRadius(0.6), 3.829, 1e-3, 'ISCO a=0.6 (film)');
+    near(kerrIscoRadius(0.9), 2.321, 1e-3, 'ISCO a=0.9');
+    near(kerrIscoRadius(0.998), 1.237, 1e-3, 'ISCO a=0.998');
+    near(kerrIscoRadius(5), kerrIscoRadius(BH_MAX_SPIN), 1e-12, 'spin clamps to the physical limit');
+    near(kerrHorizonRadius(0), 2, 1e-12, 'horizon a=0');
+    near(kerrHorizonRadius(0.6), 1.8, 1e-12, 'horizon a=0.6');
+});
+
+test('F17: disk impact parameter maps back to the emitting radius', () => {
+    near(blackHoleEmissionRadius(Math.sqrt(27)), 3, 1e-9, 'shadow limb b_c is the photon sphere');
+    near(blackHoleEmissionRadius(1), 3, 1e-9, 'inside the shadow clamps to the photon sphere');
+    for (const r of [3.5, 3.829, 6, 12, 21.6]) {
+        near(blackHoleEmissionRadius(blackHoleImpactParameter(r)), r, 1e-9, `round trip r=${r}`);
+    }
+    // Film ISCO sits just outside the limb (thin dark gap); a=0 leaves a wide one.
+    const filmGap = blackHoleImpactParameter(kerrIscoRadius(0.6)) / Math.sqrt(27);
+    near(filmGap, 1.066, 2e-3, 'film gap edge in b_c');
+    near(blackHoleImpactParameter(6) / Math.sqrt(27), 1.414, 2e-3, 'Schwarzschild gap edge in b_c');
+});
+
+test('F17: Novikov-Thorne profile is zero at the ISCO and peaks at 49/36 r_in', () => {
+    const rin = kerrIscoRadius(0.6);
+    assert.equal(novikovThorneShape(rin, rin), 0);
+    assert.equal(novikovThorneShape(rin * 0.9, rin), 0, 'no disk inside the ISCO');
+    near(novikovThorneTemperatureRatio((49 / 36) * rin, rin), 1, 1e-12, 'peak');
+    for (const k of [1.2, 1.3, 1.42, 1.6]) {
+        assert.ok(novikovThorneTemperatureRatio(k * rin, rin) < 1, `peak beats r=${k} r_in`);
+    }
+    // Outer mesh edge (b ≈ 21.7 r_g): about half the peak, ~2.8 kK at film's 5.8 kK.
+    const outer = novikovThorneTemperatureRatio(blackHoleEmissionRadius(4.8 / (1.15 / Math.sqrt(27))), rin);
+    assert.ok(outer > 0.4 && outer < 0.6, `outer temperature ratio ${outer}`);
+});
+
+test('F17: Cunningham redshift matches the Schwarzschild ISCO numbers and the Doppler dial', () => {
+    const b = blackHoleImpactParameter(6);
+    near(blackHoleDiskRedshift(6, 0, b, 1), 1.414, 2e-3, 'approaching edge-on');
+    near(blackHoleDiskRedshift(6, 0, b, -1), 0.471, 2e-3, 'receding edge-on');
+    near(blackHoleDiskRedshift(6, 0, b, 0), Math.sqrt(0.5), 1e-9, 'face-on: gravitational + transverse only');
+    near(blackHoleDiskRedshift(6, 0, b, 1, 0), blackHoleDiskRedshift(6, 0, b, -1, 0), 1e-12, 'strength 0 is symmetric');
+    const film = BLACK_HOLE_PRESETS.film.dopplerStrength;
+    const filmRatio = blackHoleDiskRedshift(6, 0, b, 1, film) / blackHoleDiskRedshift(6, 0, b, -1, film);
+    assert.ok(filmRatio > 1 && filmRatio < 1.6, `film limb ratio ${filmRatio} stays near symmetric`);
+});
+
+test('F17: film is the default Gargantua look; physics is a switch', () => {
+    assert.equal(DEFAULT_BLACK_HOLE_PRESET, 'film');
+    assert.deepEqual(BLACK_HOLE_PRESETS.film, { spin: 0.6, dopplerStrength: 0.4, peakTemperatureK: 5800, showJets: false });
+    assert.equal(BLACK_HOLE_PRESETS.physics.dopplerStrength, 1);
+    assert.ok(BLACK_HOLE_PRESETS.physics.spin > 0.9 && BLACK_HOLE_PRESETS.physics.spin <= BH_MAX_SPIN);
+
+    const phase = new RemnantPhase(21.2);
+    const parent = new THREE.Group();
+    phase.init(parent);
+    phase.update(0.016, 12, new THREE.Vector3(0, 3, 8), DEFAULT_CONSTANTS, 1.55, false, 1);
+    const disk = phase.blackHoleGroup.getObjectByName('bhDisk') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const wrap = phase.blackHoleGroup.getObjectByName('bhWrap') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const jets = phase.blackHoleGroup.children.filter((c) => (c as THREE.Mesh).material === (phase as any).bhJetMaterial);
+    assert.equal(jets.length, 2, 'north and south jets exist');
+    assert.equal(phase.blackHolePreset, 'film');
+    assert.ok(jets.every((j) => !j.visible), 'film Gargantua has no jets');
+    for (const mesh of [disk, wrap]) {
+        near(mesh.material.uniforms.uSpin.value, 0.6, 0, 'film spin');
+        near(mesh.material.uniforms.uIscoRg.value, kerrIscoRadius(0.6), 1e-12, 'film ISCO');
+        near(mesh.material.uniforms.uPeakTemperatureK.value, 5800, 0, 'film peak temperature');
+    }
+
+    phase.setBlackHolePreset('physics');
+    assert.equal(phase.blackHolePreset, 'physics');
+    assert.ok(jets.every((j) => j.visible), 'physics preset shows jets');
+    for (const mesh of [disk, wrap]) {
+        near(mesh.material.uniforms.uDopplerStrength.value, 1, 0, 'physics Doppler');
+        near(mesh.material.uniforms.uIscoRg.value, kerrIscoRadius(BLACK_HOLE_PRESETS.physics.spin), 1e-12, 'physics ISCO');
+    }
+    phase.setBlackHolePreset('nonsense' as any);
+    assert.equal(phase.blackHolePreset, 'physics', 'unknown preset is ignored');
+    phase.dispose();
 });
 
 test('F17: all shared-surface phases wire the temperature palette', () => {
@@ -108,4 +199,47 @@ test('F17: display grade follows output conversion and never lifts the shadow', 
     const shader = source('src/shaders/grade.frag.glsl');
     assert.ok(shader.includes('smoothstep(0.02, 0.15,'));
     assert.ok(shader.includes('0.004 * grainMask'));
+});
+
+test('F17: Kerr shadow profile is a D that only cuts into the b_c circle', () => {
+    assert.equal(BH_SHADOW_PROFILE_SAMPLES, 17);
+    assert.ok(Array.from(kerrShadowProfile(0, Math.PI / 2)).every((r) => r === 1), 'spin 0 is the Schwarzschild circle');
+    for (const spin of [0.6, 0.95, 0.998]) {
+        const p = Array.from(kerrShadowProfile(spin, Math.PI / 2));
+        assert.equal(p.length, BH_SHADOW_PROFILE_SAMPLES);
+        near(Math.max(...p), 1, 1e-9, `a=${spin}: outline touches the core limb`);
+        assert.ok(p.every((r) => r > 0.8 && r <= 1 + 1e-9), `a=${spin}: radii stay inside the core sphere`);
+    }
+    // Film spin: modest (~2%), the reason Interstellar used a = 0.6.
+    assert.ok(Math.min(...kerrShadowProfile(0.6, Math.PI / 2)) > 0.97, 'film D stays subtle');
+    // Near-maximal spin, edge-on: the prograde side (ψ = 0) is a near-vertical
+    // chord, so its horizontal reach ρ cos ψ holds while ψ grows; the receding
+    // side (ψ = π) is round, so its reach falls away.
+    const hi = kerrShadowProfile(0.998, Math.PI / 2);
+    const step = Math.PI / (BH_SHADOW_PROFILE_SAMPLES - 1);
+    const reach = (k: number) => hi[k] * Math.abs(Math.cos(k * step));
+    const last = BH_SHADOW_PROFILE_SAMPLES - 1;
+    for (const k of [1, 2]) {
+        const prograde = reach(k) / reach(0);
+        const receding = reach(last - k) / reach(last);
+        assert.ok(prograde > 0.97, `prograde chord at k=${k}: ${prograde}`);
+        assert.ok(prograde > receding, `prograde side flatter than receding at k=${k}: ${prograde} vs ${receding}`);
+    }
+    assert.ok(reach(last - 2) / reach(last) < 0.95, `receding side is round: ${reach(last - 2) / reach(last)}`);
+    // Face-on the outline is nearly round whatever the spin.
+    assert.ok(Math.min(...kerrShadowProfile(0.95, 0.05)) > 0.98, 'face-on stays round');
+});
+
+test('F17: cinematic pass draws the D outline and an n = 1 sub-ring from the hole spin', () => {
+    const cinematic = source('src/shaders/cinematic.frag.glsl');
+    assert.ok(cinematic.includes('uniform float uShadowProfile[17]'));
+    assert.ok(cinematic.includes('float rS = rE * shadowProfileAt(dirN)'));
+    assert.ok(cinematic.includes('horizonMask = smoothstep(rS - edge, rS, dist)'));
+    assert.ok(cinematic.includes('float dRing = dist - rS'), 'knife-edge ring follows the D');
+    assert.ok(cinematic.includes('abs(dist - rS * 1.075)'), 'n = 1 sub-ring sits just outside');
+    assert.ok(cinematic.includes('if (dist < rE) theta = 2.0 * rE - dist'), 'the cut side mirrors light outward, continuous at the core edge');
+    const pipeline = source('src/rendering/pipeline.ts');
+    assert.ok(pipeline.includes('kerrShadowProfile(spin, inclination, profile)'));
+    assert.ok(pipeline.includes("getObjectByName('bhDisk')"), 'spin comes from the disk preset');
+    assert.ok(pipeline.includes('crossVectors(normal, toCamera)'), 'D faces the approaching limb');
 });

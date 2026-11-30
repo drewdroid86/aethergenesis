@@ -51,6 +51,194 @@ export function blackHoleGravitationalRadius(massSolar: number): number {
 }
 
 /**
+ * Gargantua-grade fake Kerr (Phase 1 of the Gargantua report).
+ *
+ * The disk mesh is an apparent image: its radius is the impact parameter b,
+ * and its inner edge is the shadow limb b_c. Every radius below is in r_g
+ * (G = c = M = 1), so the look is mass-invariant; only the mesh scale reads
+ * the remnant mass. Spin moves the disk's inner edge to the Kerr prograde
+ * ISCO; light from radius r is drawn at the Schwarzschild direct-image impact
+ * parameter b(r) = r / sqrt(1 - 2/r), which has its minimum b_c = √27 at the
+ * photon sphere r = 3. Between b_c and b(r_ISCO) the disk is dark: the
+ * Novikov–Thorne zero-torque gap. Not a geodesic solver.
+ */
+export type BlackHolePreset = 'film' | 'physics';
+
+export interface BlackHolePresetConfig {
+    /** Dimensionless spin a/M, prograde disk. */
+    spin: number;
+    /** 0 = no Doppler asymmetry (gravitational shift only), 1 = full Cunningham g. */
+    dopplerStrength: number;
+    /** AESTHETIC visible-band proxy for the Novikov–Thorne peak (r = 49/36 r_in), not an X-ray temperature. */
+    peakTemperatureK: number;
+    /** Blandford–Znajek jets. Film Gargantua is a quiet, jetless remnant. */
+    showJets: boolean;
+}
+
+/**
+ * Film: Interstellar's image spin 0.6, Doppler muted so the disk is near
+ * symmetric, Sun-surface temperature (cream-gold), no jets.
+ * Physics: high spin, full beaming (blue-white approaching limb, ember
+ * receding), hotter visible-band proxy, jets on.
+ */
+export const BLACK_HOLE_PRESETS: Readonly<Record<BlackHolePreset, Readonly<BlackHolePresetConfig>>> = {
+    film: { spin: 0.6, dopplerStrength: 0.4, peakTemperatureK: 5800, showJets: false },
+    physics: { spin: 0.95, dopplerStrength: 1.0, peakTemperatureK: 9800, showJets: true },
+};
+
+export const DEFAULT_BLACK_HOLE_PRESET: BlackHolePreset = 'film';
+
+/** Physical spin ceiling (Thorne 1974 photon-capture spin-down). */
+export const BH_MAX_SPIN = 0.998;
+
+function clampSpin(spin: number): number {
+    if (!Number.isFinite(spin)) return 0;
+    return Math.min(BH_MAX_SPIN, Math.max(0, spin));
+}
+
+/** Prograde ISCO radius in r_g (Bardeen, Press & Teukolsky 1972). 6 at a = 0. */
+export function kerrIscoRadius(spin: number): number {
+    const a = clampSpin(spin);
+    const z1 = 1 + Math.cbrt(1 - a * a) * (Math.cbrt(1 + a) + Math.cbrt(1 - a));
+    const z2 = Math.sqrt(3 * a * a + z1 * z1);
+    return 3 + z2 - Math.sqrt((3 - z1) * (3 + z1 + 2 * z2));
+}
+
+/** Outer horizon r₊ = 1 + sqrt(1 - a²), in r_g. */
+export function kerrHorizonRadius(spin: number): number {
+    const a = clampSpin(spin);
+    return 1 + Math.sqrt(1 - a * a);
+}
+
+/** Schwarzschild direct-image impact parameter of an equatorial emitter at r (r > 2), in r_g. */
+export function blackHoleImpactParameter(radiusRg: number): number {
+    return radiusRg / Math.sqrt(1 - 2 / radiusRg);
+}
+
+/**
+ * Inverse of blackHoleImpactParameter on the r ≥ 3 branch: the largest root of
+ * r³ - b² r + 2b² = 0. b ≤ b_c returns the photon sphere, 3. The disk shader
+ * runs the same closed form.
+ */
+export function blackHoleEmissionRadius(impactParameterRg: number): number {
+    const b = Math.max(BH_SQRT27, impactParameterRg);
+    const c = Math.min(1, Math.max(-1, -BH_SQRT27 / b));
+    return (2 * b / Math.sqrt(3)) * Math.cos(Math.acos(c) / 3);
+}
+
+/** Novikov–Thorne temperature shape r^-3/4 (1 - sqrt(r_in/r))^1/4: zero at r_in, peak at 49/36 r_in. */
+export function novikovThorneShape(radiusRg: number, innerRg: number): number {
+    if (!(radiusRg > innerRg) || !(innerRg > 0)) return 0;
+    return Math.pow(radiusRg, -0.75) * Math.pow(1 - Math.sqrt(innerRg / radiusRg), 0.25);
+}
+
+/** Novikov–Thorne shape normalised to 1 at its peak. */
+export function novikovThorneTemperatureRatio(radiusRg: number, innerRg: number): number {
+    return novikovThorneShape(radiusRg, innerRg) / novikovThorneShape((49 / 36) * innerRg, innerRg);
+}
+
+/**
+ * Redshift g = ν_obs / ν_emit of a prograde Keplerian emitter (Cunningham 1975):
+ *   g = sqrt(1 - 3/r + 2a r^-3/2) / (1 - Ω b los),  Ω = 1 / (r^3/2 + a)
+ * `los` is the orbital tangent dotted with the direction to the camera, so
+ * +1 is the approaching limb edge-on. dopplerStrength 0 keeps only the
+ * gravitational + transverse part. The disk shader runs the same formula.
+ */
+export function blackHoleDiskRedshift(
+    radiusRg: number,
+    spin: number,
+    impactParameterRg: number,
+    los: number,
+    dopplerStrength = 1,
+): number {
+    const a = clampSpin(spin);
+    const r = Math.max(radiusRg, 1.01);
+    const gStatic = Math.sqrt(Math.max(0.05, 1 - 3 / r + (2 * a) / Math.pow(r, 1.5)));
+    const omega = 1 / (Math.pow(r, 1.5) + a);
+    const doppler = 1 / Math.max(0.15, 1 - omega * impactParameterRg * los);
+    const strength = Math.min(1, Math.max(0, dopplerStrength));
+    return gStatic * Math.pow(doppler, strength);
+}
+
+/** Samples in the Kerr shadow profile, over ψ ∈ [0, π] (the curve is mirror-symmetric). */
+export const BH_SHADOW_PROFILE_SAMPLES = 17;
+
+/** Circular photon orbit radius (r_g): prograde with sign -1, retrograde with +1. */
+function kerrPhotonOrbitRadius(spin: number, sign: 1 | -1): number {
+    return 2 * (1 + Math.cos((2 / 3) * Math.acos(sign * clampSpin(spin))));
+}
+
+/**
+ * Kerr shadow outline (Bardeen 1973 critical curve) as radii about the
+ * curve's own centre, in units of its largest radius, at polar angles
+ * ψ_k = kπ/(N-1). ψ = 0 points to the prograde (approaching) side, where a
+ * spinning hole's shadow flattens into the D; ψ = π is the receding side.
+ * AESTHETIC: shape only. The real curve also shifts toward the receding side
+ * (1.24 r_g at a = 0.6, 2.4 r_g at a = 0.998); shifting would push the
+ * outline past the circular core sphere, so the D only cuts into it.
+ * inclinationRad is the angle between the spin axis and the line of sight
+ * (π/2 edge-on). Spin 0 or face-on returns a circle (all 1).
+ *   ξ(r) = (r²(3 - r) - a²(r + 1)) / (a (r - 1))
+ *   η(r) = r³ (4a² - r (r - 3)²) / (a² (r - 1)²)
+ *   α = -ξ / sin i,  β² = η + a² cos² i - ξ² cot² i
+ */
+export function kerrShadowProfile(
+    spin: number,
+    inclinationRad: number,
+    out: Float32Array = new Float32Array(BH_SHADOW_PROFILE_SAMPLES),
+): Float32Array {
+    const a = clampSpin(spin);
+    const inc = Math.min(Math.PI / 2, Math.max(0.05, Math.abs(Number.isFinite(inclinationRad) ? inclinationRad : Math.PI / 2)));
+    if (a < 1e-3) return out.fill(1);
+    const sinI = Math.sin(inc);
+    const cosI = Math.cos(inc);
+    const cot2 = (cosI * cosI) / (sinI * sinI);
+    const rPro = kerrPhotonOrbitRadius(a, -1);
+    const rRetro = kerrPhotonOrbitRadius(a, 1);
+    // Upper half of the curve, u = -α toward the prograde side.
+    const curve: Array<[number, number]> = [];
+    const steps = 720;
+    for (let i = 0; i <= steps; i++) {
+        const r = rPro + ((rRetro - rPro) * i) / steps;
+        if (r <= 1.0001) continue;
+        const xi = (r * r * (3 - r) - a * a * (r + 1)) / (a * (r - 1));
+        const eta = (r * r * r * (4 * a * a - r * (r - 3) * (r - 3))) / (a * a * (r - 1) * (r - 1));
+        const beta2 = eta + a * a * cosI * cosI - xi * xi * cot2;
+        if (!(beta2 >= 0) || !Number.isFinite(xi)) continue;
+        curve.push([xi / sinI, Math.sqrt(beta2)]);
+    }
+    if (curve.length < 2) return out.fill(1);
+    let uMin = Infinity;
+    let uMax = -Infinity;
+    for (const [u] of curve) {
+        if (u < uMin) uMin = u;
+        if (u > uMax) uMax = u;
+    }
+    const uMid = 0.5 * (uMin + uMax);
+    // (ψ, ρ) about the curve's own centre.
+    const pts = curve.map(([u, v]): [number, number] => [Math.atan2(v, u - uMid), Math.hypot(u - uMid, v)]);
+    pts.sort((p, q) => p[0] - q[0]);
+    const n = out.length;
+    let maxRho = 0;
+    let j = 0;
+    for (let k = 0; k < n; k++) {
+        const psi = (Math.PI * k) / (n - 1);
+        while (j < pts.length - 2 && pts[j + 1][0] < psi) j++;
+        const [p0, r0] = pts[j];
+        const [p1, r1] = pts[j + 1];
+        let rho: number;
+        if (psi <= p0) rho = r0;
+        else if (psi >= p1) rho = r1;
+        else rho = r0 + ((r1 - r0) * (psi - p0)) / (p1 - p0);
+        out[k] = rho;
+        if (rho > maxRho) maxRho = rho;
+    }
+    if (!(maxRho > 0)) return out.fill(1);
+    for (let k = 0; k < n; k++) out[k] /= maxRho;
+    return out;
+}
+
+/**
  * World-space shadow limb. b_c is in the hero group's local space;
  * HeroStarSystem.scale is the cosmological expansion (physics.lambda).
  */
@@ -119,8 +307,13 @@ export function blackHoleFocusOffsetFromDisk(
         .clone();
 }
 
+/** One r_g in disk-mesh local units (the mesh inner edge is b_c = √27 r_g). */
+const BH_RG_LOCAL = BH_DISK_INNER / BH_SQRT27;
+
 function createBlackHoleDiskMaterial(kind: 'primary' | 'secondary'): THREE.ShaderMaterial {
     const secondary = kind === 'secondary';
+    const preset = BLACK_HOLE_PRESETS[DEFAULT_BLACK_HOLE_PRESET];
+    const isco = kerrIscoRadius(preset.spin);
     const mat = new THREE.ShaderMaterial({
         uniforms: {
             uTime: { value: 0 },
@@ -136,11 +329,14 @@ function createBlackHoleDiskMaterial(kind: 'primary' | 'secondary'): THREE.Shade
             uThermalPalette: { value: thermalPalette },
             uPaletteRange: { value: new THREE.Vector2(THERMAL_PALETTE_MIN_K, THERMAL_PALETTE_MAX_K) },
             uPaletteTexelSize: { value: 1 / THERMAL_PALETTE_SIZE },
-            // AESTHETIC: not physics-derived, intentional visible-band temperature proxy.
-            // No accretion-rate state exists; this is not the disk's X-ray temperature.
-            // 9800 K puts the inner rim on the white side of the shared palette;
-            // the r^-3/4 falloff then runs through orange before the outer cut.
-            uInnerTemperatureK: { value: 9800 },
+            uRgLocal: { value: BH_RG_LOCAL },
+            uSpin: { value: preset.spin },
+            uIscoRg: { value: isco },
+            uNtPeak: { value: novikovThorneShape((49 / 36) * isco, isco) },
+            uDopplerStrength: { value: preset.dopplerStrength },
+            // AESTHETIC: visible-band proxy, not the disk's X-ray temperature.
+            // No accretion-rate state exists. Film: ~Sun surface, cream-gold.
+            uPeakTemperatureK: { value: preset.peakTemperatureK },
         },
         transparent: true,
         // The plane composites. Additive overlap was stacking the disk into a
@@ -220,25 +416,47 @@ function createBlackHoleDiskMaterial(kind: 'primary' | 'secondary'): THREE.Shade
             uniform sampler2D uThermalPalette;
             uniform vec2 uPaletteRange;
             uniform float uPaletteTexelSize;
-            uniform float uInnerTemperatureK;
+            uniform float uRgLocal;
+            uniform float uSpin;
+            uniform float uIscoRg;
+            uniform float uNtPeak;
+            uniform float uDopplerStrength;
+            uniform float uPeakTemperatureK;
 
             void main() {
                 float dist = length(vLocalPos.xz);
                 float r = clamp((dist - uInner) / (uOuter - uInner), 0.0, 1.0);
                 float angle = atan(vLocalPos.z, vLocalPos.x);
 
-                // Relativistic shading kept: Doppler beaming, gravitational redshift, ISCO.
-                float beta = clamp(0.62 / sqrt(dist * 0.8 + 0.35), 0.0, 0.72);
+                // Fake Kerr. Mesh radius is the impact parameter b (r_g); the
+                // emitter sits at the Schwarzschild direct-image radius
+                // b = r / sqrt(1 - 2/r), largest root (blackHoleEmissionRadius).
+                float bRg = max(dist / uRgLocal, 5.196152);
+                float emitRg = (2.0 * bRg / 1.7320508) * cos(acos(clamp(-5.196152 / bRg, -1.0, 1.0)) / 3.0);
+
                 // Orbital tangent of the tilted disk. Local XZ is the mesh plane;
                 // modelMatrix carries blackHoleGroup's tilt into world space.
                 vec3 tangentDir = normalize(vTangentWorld);
                 vec3 viewDir = normalize(uCameraPos - vWorldPos);
-                float beta_los = beta * dot(tangentDir, viewDir);
-                float gamma = 1.0 / sqrt(max(0.01, 1.0 - beta * beta));
-                float delta = 1.0 / max(0.1, gamma * (1.0 - beta_los));
-                float beaming = pow(delta, 3.2);
-                float g_grav = sqrt(max(0.04, 1.0 - 0.5 / max(0.55, dist)));
-                float freqShift = g_grav * delta;
+                float los = dot(tangentDir, viewDir);
+                // One g for colour and brightness (Cunningham 1975, prograde
+                // Keplerian). Doppler strength 0 keeps only the gravitational
+                // + transverse shift; the film preset mutes it.
+                float rr = max(emitRg, 1.01);
+                float r15 = pow(rr, 1.5);
+                float gStatic = sqrt(max(0.05, 1.0 - 3.0 / rr + 2.0 * uSpin / r15));
+                float omega = 1.0 / (r15 + uSpin);
+                float doppler = pow(1.0 / max(0.15, 1.0 - omega * bRg * los), uDopplerStrength);
+                float freqShift = gStatic * doppler;
+                // I_nu / nu^3 invariance: the Doppler part of g cubed.
+                float beaming = pow(doppler, 3.0);
+
+                // Novikov–Thorne: zero torque at the ISCO, peak at 49/36 r_in.
+                // Inside the ISCO there is no disk: the dark gap off the shadow.
+                float nt = emitRg > uIscoRg
+                    ? pow(emitRg, -0.75) * pow(1.0 - sqrt(uIscoRg / emitRg), 0.25)
+                    : 0.0;
+                float tRatio = nt / uNtPeak;
 
                 // Longitudinal filaments. Keplerian orbitalFreq shears the lanes
                 // (inner gas pulls ahead). Every multiplier of shear is an
@@ -255,19 +473,19 @@ function createBlackHoleDiskMaterial(kind: 'primary' | 'secondary'): THREE.Shade
                 threads *= mix(0.18, 1.0, along);
                 float clumps = pow(max(sin(shear * 3.0) * sin(shear * 5.0 + dist * 2.0), 0.0), 2.0);
 
-                // Thin-disk radial temperature shape, with Doppler + gravitational
-                // frequency shift applied before sampling the shared blackbody palette.
+                // T_obs = g T_emit, then the shared blackbody palette.
                 // AESTHETIC: visible-band proxy, not a physical accretion simulation.
-                float temperatureK = uInnerTemperatureK * pow(max(dist / uInner, 1.0), -0.75) * freqShift;
+                float temperatureK = uPeakTemperatureK * tRatio * freqShift;
                 float paletteU = clamp((temperatureK - uPaletteRange.x) / (uPaletteRange.y - uPaletteRange.x), 0.0, 1.0);
                 paletteU = mix(0.5 * uPaletteTexelSize, 1.0 - 0.5 * uPaletteTexelSize, paletteU);
                 vec3 body = texture2D(uThermalPalette, vec2(paletteU, 0.5)).rgb;
-                // Orange-white filaments. The palette still tints the grade;
-                // a flat beige fill was the opaque mid-temperature plane.
-                float heat = clamp((temperatureK - 2200.0) / 9000.0, 0.0, 1.0);
-                vec3 ember = mix(vec3(0.62, 0.08, 0.01), vec3(1.0, 0.46, 0.07), smoothstep(0.0, 0.48, heat));
-                vec3 spectralColor = mix(ember, vec3(1.0, 0.97, 0.92), smoothstep(0.40, 1.0, heat));
-                spectralColor = mix(spectralColor, body, 0.2);
+                // Warm film grade, monotonic in T_obs: ember below ~3 kK,
+                // cream-gold near the Sun's 5.8 kK, the palette's blue-white
+                // only where beaming pushes T_obs past ~7 kK (physics preset).
+                float heat = clamp((temperatureK - 1800.0) / 5200.0, 0.0, 1.0);
+                vec3 ember = mix(vec3(0.62, 0.08, 0.01), vec3(1.0, 0.46, 0.07), smoothstep(0.0, 0.42, heat));
+                vec3 spectralColor = mix(ember, vec3(1.0, 0.92, 0.78), smoothstep(0.35, 1.0, heat));
+                spectralColor = mix(spectralColor, body, 0.2 + 0.6 * smoothstep(6500.0, 12000.0, temperatureK));
 
                 // Display compress of the kept beaming term so the Doppler limb
                 // stays the bright side without flooding the plane.
@@ -298,9 +516,13 @@ function createBlackHoleDiskMaterial(kind: 'primary' | 'secondary'): THREE.Shade
                 float outerCut = 1.0 - smoothstep(0.78, 1.0, r);
                 // The streaks carry the light. A bright floor was the beige cone.
                 float veil = uFarOnly > 0.5 ? 0.0 : 0.04 * (1.0 - 0.35 * r);
-                float radial = mix(1.2, 0.4, smoothstep(0.0, 0.88, r));
+                // Emission follows the Novikov–Thorne temperature (display
+                // compressed): bright just outside the gap, soft outer fade.
+                float radial = mix(0.3, 1.25, pow(clamp(tRatio, 0.0, 1.0), 2.0));
                 float density = clamp(veil + threads * radial + ribbon * 0.08, 0.0, 1.0);
-                float alpha = density * innerCut * outerCut;
+                // The ISCO gap: no gas, so no veil, ribbon or filaments either.
+                float gap = smoothstep(0.0, 0.45, tRatio);
+                float alpha = density * innerCut * outerCut * gap;
                 if (uFarOnly > 0.5) {
                     // Same curl weight that lifts the vertex. Where the surface
                     // is still on the plane, the under-image is gone, so the two
@@ -313,7 +535,7 @@ function createBlackHoleDiskMaterial(kind: 'primary' | 'secondary'): THREE.Shade
         `,
     });
     mat.name = secondary ? 'RemnantBlackHoleWrapMaterial' : 'RemnantBlackHoleDiskMaterial';
-    mat.customProgramCacheKey = () => 'remnant_bh_disk_wrap_v6';
+    mat.customProgramCacheKey = () => 'remnant_bh_disk_wrap_v7';
     return mat;
 }
 
@@ -334,6 +556,8 @@ export class RemnantPhase implements PhaseComponent {
     private bhWrapMesh?: THREE.Mesh;
     private bhCoreMesh?: THREE.Mesh;
     private bhJetMaterial?: THREE.ShaderMaterial;
+    private bhJetMeshes: THREE.Mesh[] = [];
+    private _bhPreset: BlackHolePreset = DEFAULT_BLACK_HOLE_PRESET;
     private _camLocal = new THREE.Vector3();
 
     private _lensMat?: THREE.ShaderMaterial;
@@ -354,6 +578,32 @@ export class RemnantPhase implements PhaseComponent {
     setMass(mass: number): void {
         this.mass = mass;
         if (this.bhDiskMesh) this.applyShadowAuthority();
+    }
+
+    get blackHolePreset(): BlackHolePreset {
+        return this._bhPreset;
+    }
+
+    /** Switch between the film (default) and physics Gargantua looks. */
+    setBlackHolePreset(preset: BlackHolePreset): void {
+        if (!(preset in BLACK_HOLE_PRESETS)) return;
+        this._bhPreset = preset;
+        this.applyBlackHolePreset();
+    }
+
+    private applyBlackHolePreset(): void {
+        const config = BLACK_HOLE_PRESETS[this._bhPreset];
+        const isco = kerrIscoRadius(config.spin);
+        const ntPeak = novikovThorneShape((49 / 36) * isco, isco);
+        for (const mat of [this.bhDiskMaterial, this.bhWrapMaterial]) {
+            if (!mat) continue;
+            mat.uniforms.uSpin.value = config.spin;
+            mat.uniforms.uIscoRg.value = isco;
+            mat.uniforms.uNtPeak.value = ntPeak;
+            mat.uniforms.uDopplerStrength.value = config.dopplerStrength;
+            mat.uniforms.uPeakTemperatureK.value = config.peakTemperatureK;
+        }
+        for (const jet of this.bhJetMeshes) jet.visible = config.showJets;
     }
 
     /** Scale core + both disk images from b_c(M). See blackHoleShadowRadius. */
@@ -509,7 +759,8 @@ export class RemnantPhase implements PhaseComponent {
         this.applyShadowAuthority();
 
 
-        // Relativistic Blandford-Znajek polar plasma jets launched from the black hole magnetosphere
+        // Relativistic Blandford-Znajek polar plasma jets launched from the black hole magnetosphere.
+        // Physics preset only: film Gargantua is a quiet, jetless remnant (applyBlackHolePreset).
         this.bhJetMaterial = new THREE.ShaderMaterial({
             uniforms: {
                 uTime: { value: 0 },
@@ -571,6 +822,7 @@ export class RemnantPhase implements PhaseComponent {
         jetSouth.scale.set(0.28, 0.38, 0.28);
         this.blackHoleGroup.add(jetNorth);
         this.blackHoleGroup.add(jetSouth);
+        this.bhJetMeshes = [jetNorth, jetSouth];
 
         // Gravitational lensing sphere using shared mainSeq geometry scaled
         const lensMat = new THREE.ShaderMaterial({
@@ -635,6 +887,7 @@ export class RemnantPhase implements PhaseComponent {
         this._lensMesh = lensSphere;
         this.blackHoleGroup.add(lensSphere);
         this.applyShadowAuthority();
+        this.applyBlackHolePreset();
 
         this.parent.add(this.blackHoleGroup);
         
