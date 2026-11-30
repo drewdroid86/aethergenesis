@@ -237,7 +237,7 @@ test('F17: cinematic pass draws the D outline and an n = 1 sub-ring from the hol
     assert.ok(cinematic.includes('horizonMask = smoothstep(rS - edge, rS, dist)'));
     assert.ok(cinematic.includes('float dRing = dist - rS'), 'knife-edge ring follows the D');
     assert.ok(cinematic.includes('abs(dist - rS * 1.075)'), 'n = 1 sub-ring sits just outside');
-    assert.ok(cinematic.includes('if (dist < rE) theta = rE * 1.02'), 'the cut side samples light, not the round core');
+    assert.ok(cinematic.includes('if (dist < rE) theta = 2.0 * rE - dist'), 'the cut side mirrors light outward, continuous at the core edge');
     const pipeline = source('src/rendering/pipeline.ts');
     assert.ok(pipeline.includes('kerrShadowProfile(spin, inclination, profile)'));
     assert.ok(pipeline.includes("getObjectByName('bhDisk')"), 'spin comes from the disk preset');

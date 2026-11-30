@@ -81,9 +81,10 @@ void main() {
       float deflection = (rE * rE / dist + 0.15 * rE * rE * rE / (dist * dist)) * uLensingStrength * 0.12;
       deflection *= smoothstep(rE, rE * 1.8, dist);
       float theta = max(rE, dist - min(dist * 0.72, deflection));
-      // Between the D and the b_c core sphere: sample just outside the limb,
-      // so light (not the round black core) fills the flattened side.
-      if (dist < rE) theta = rE * 1.02 + (dist - rS) * 0.5;
+      // Between the D and the b_c core sphere: mirror the sliver outward
+      // across the limb, so light (not the round black core) fills the
+      // flattened side and theta stays continuous (= rE) at the core edge.
+      if (dist < rE) theta = 2.0 * rE - dist;
 
       vec2 normalDir = normalize(delta);
       uv = uBlackHoleScreenPos + normalDir * vec2(theta / uAspectRatio, theta);
