@@ -132,6 +132,7 @@ async function main() {
     'scripts/e2e/f29_nbody_substep_and_guards.test.ts',
     'scripts/e2e/f29_websocket_optional_token.test.ts',
     'scripts/e2e/f30_keyscrub_sync_birthage.test.ts',
+    'scripts/e2e/f31_nbody_drop_timescale.test.ts',
   ];
 
   let allPassed = true;

@@ -419,6 +419,12 @@ let lastDiscardWarn_yr = 0;
 // passages instead of falling back to MAX_PHYSICS_DT.
 let tMin_yr = Number.POSITIVE_INFINITY;
 let lastSubstepCapWarn_ms = 0;
+// Periapsis below ~1 R☉ (0.00465 AU) means the body plunges into the central
+// star. Such orbits are not resolved at q; see recomputeTMin.
+const PLUNGE_PERIAPSIS_AU = 0.00465;
+// Characteristic radius for a plunging body's substep (matches the minimum
+// tap-spawn radius, MIN_SPAWN_RADIUS_AU in spawnBody.ts).
+const PLUNGE_RESOLUTION_AU = 0.05;
 
 function recomputeTMin(): void {
     const mu = G_mu * centralMass_solar;
@@ -451,7 +457,17 @@ function recomputeTMin(): void {
             const eSq = Math.max(0, 1.0 - (hSq * invA) / mu);
             const e = Math.min(1.0, Math.sqrt(eSq));
             const q = a * (1.0 - e);
-            rChar = Math.min(r, Math.max(rSoft, q));
+            if (q < PLUNGE_PERIAPSIS_AU) {
+                // A periapsis inside the star (e.g. a body dropped at rest:
+                // h = 0, e = 1, q = 0) is an impact, not an orbit. Resolving
+                // it would size the shared substep to the softening length
+                // (~1e-6 yr) and the substep cap would then slow every orbit
+                // in the system by hundreds of times. Resolve the infall at
+                // its current radius instead, bounded like a close-in orbit.
+                rChar = Math.min(r, PLUNGE_RESOLUTION_AU);
+            } else {
+                rChar = Math.min(r, q);
+            }
         } else {
             // Unbound/parabolic/hyperbolic: resolve instantaneous close flyby
             rChar = Math.max(rSoft, r);
