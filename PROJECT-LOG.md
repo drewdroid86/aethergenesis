@@ -23,6 +23,13 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-11-30 — Dropped body no longer slows every orbit (Claude Code)
+- A body spawned with `mode: 'drop'` starts at rest: `h = 0`, `e = 1`, periapsis `q = 0`. `recomputeTMin()` clamped that to the 1e-4 AU softening length, so `T_min ≈ 1e-6 yr` and the shared substep fell to `≈ 5e-8 yr`. The 2000-substep cap then let a tick advance about 1e-4 yr instead of `dt_yr`. With a drop present, 10 ticks moved Earth 0.001 yr instead of 0.5 yr in realtime mode (`dt_yr = 0.05`, ~500×) and instead of 3 yr in cosmic mode (`0.3`, ~3000×).
+- `nbodyWorker.ts`: a periapsis below `PLUNGE_PERIAPSIS_AU` (0.00465 AU, about 1 R☉) is an impact, not an orbit. Its characteristic radius is now `min(r, PLUNGE_RESOLUTION_AU)` (0.05 AU, the minimum tap-spawn radius), so it no longer sets the system timestep. Orbits with `q` at or above 1 R☉ are resolved at periapsis as before (F13, F29 unchanged).
+- New `f31_nbody_drop_timescale.test.ts`: Earth's phase with a dropped body matches the baseline at `dt_yr` 0.05 and 0.3, and the drop still falls radially and stays finite. All three cases fail on the old worker.
+- `benchmark-physics.js` only timed stellar evolution and Kepler math, never the worker. It now also times `physicsTickInner()` on 8 planets plus a dropped body, and throws if a planet's phase shows lost simulated time (it throws on the old worker).
+- Verification: `npm run lint` (incl. typecheck), `npm run build`, `npm run benchmark:physics` passed. `npm test`: all e2e suites passed except F1-T2-9, which needs NASA Horizons and is unreachable from the session container; `test-ws-auth` and `test-orbit-rendering` passed when run directly.
+
 ### 2026-11-10 — Unskip F6-16 at the real Kroupa endpoint (Grok 4.7)
 - `sampleKroupaMass()` still inverts the rounded OB anchors `0.1539` and `0.0325`. `Math.pow(0.0325, -1/0.9)` is `45.025954924871257` (float64 `0x404683527db0bf00`). A cap of 45 sits under that endpoint, which is why a 5000-draw run failed about 4% of the time (CI on `4610c4f` drew 45.024).
 - F6-16 runs again. The upper bound is that endpoint plus one ulp (`≈ 7.11e-15`), computed from the exported anchors `KROUPA_OB_M_MAX_POW` and `KROUPA_OB_MASS_EXPONENT`. Draws of at least 15 M☉ are still required, and the 0.08 M☉ floor is unchanged. The sampler exponents are the same numbers, now named so the test cannot drift.
