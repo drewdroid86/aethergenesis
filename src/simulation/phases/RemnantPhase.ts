@@ -160,6 +160,84 @@ export function blackHoleDiskRedshift(
     return gStatic * Math.pow(doppler, strength);
 }
 
+/** Samples in the Kerr shadow profile, over ψ ∈ [0, π] (the curve is mirror-symmetric). */
+export const BH_SHADOW_PROFILE_SAMPLES = 17;
+
+/** Circular photon orbit radius (r_g): prograde with sign -1, retrograde with +1. */
+function kerrPhotonOrbitRadius(spin: number, sign: 1 | -1): number {
+    return 2 * (1 + Math.cos((2 / 3) * Math.acos(sign * clampSpin(spin))));
+}
+
+/**
+ * Kerr shadow outline (Bardeen 1973 critical curve) as radii about the
+ * curve's own centre, in units of its largest radius, at polar angles
+ * ψ_k = kπ/(N-1). ψ = 0 points to the prograde (approaching) side, where a
+ * spinning hole's shadow flattens into the D; ψ = π is the receding side.
+ * AESTHETIC: shape only. The real curve also shifts toward the receding side
+ * (1.24 r_g at a = 0.6, 2.4 r_g at a = 0.998); shifting would push the
+ * outline past the circular core sphere, so the D only cuts into it.
+ * inclinationRad is the angle between the spin axis and the line of sight
+ * (π/2 edge-on). Spin 0 or face-on returns a circle (all 1).
+ *   ξ(r) = (r²(3 - r) - a²(r + 1)) / (a (r - 1))
+ *   η(r) = r³ (4a² - r (r - 3)²) / (a² (r - 1)²)
+ *   α = -ξ / sin i,  β² = η + a² cos² i - ξ² cot² i
+ */
+export function kerrShadowProfile(
+    spin: number,
+    inclinationRad: number,
+    out: Float32Array = new Float32Array(BH_SHADOW_PROFILE_SAMPLES),
+): Float32Array {
+    const a = clampSpin(spin);
+    const inc = Math.min(Math.PI / 2, Math.max(0.05, Math.abs(Number.isFinite(inclinationRad) ? inclinationRad : Math.PI / 2)));
+    if (a < 1e-3) return out.fill(1);
+    const sinI = Math.sin(inc);
+    const cosI = Math.cos(inc);
+    const cot2 = (cosI * cosI) / (sinI * sinI);
+    const rPro = kerrPhotonOrbitRadius(a, -1);
+    const rRetro = kerrPhotonOrbitRadius(a, 1);
+    // Upper half of the curve, u = -α toward the prograde side.
+    const curve: Array<[number, number]> = [];
+    const steps = 720;
+    for (let i = 0; i <= steps; i++) {
+        const r = rPro + ((rRetro - rPro) * i) / steps;
+        if (r <= 1.0001) continue;
+        const xi = (r * r * (3 - r) - a * a * (r + 1)) / (a * (r - 1));
+        const eta = (r * r * r * (4 * a * a - r * (r - 3) * (r - 3))) / (a * a * (r - 1) * (r - 1));
+        const beta2 = eta + a * a * cosI * cosI - xi * xi * cot2;
+        if (!(beta2 >= 0) || !Number.isFinite(xi)) continue;
+        curve.push([xi / sinI, Math.sqrt(beta2)]);
+    }
+    if (curve.length < 2) return out.fill(1);
+    let uMin = Infinity;
+    let uMax = -Infinity;
+    for (const [u] of curve) {
+        if (u < uMin) uMin = u;
+        if (u > uMax) uMax = u;
+    }
+    const uMid = 0.5 * (uMin + uMax);
+    // (ψ, ρ) about the curve's own centre.
+    const pts = curve.map(([u, v]): [number, number] => [Math.atan2(v, u - uMid), Math.hypot(u - uMid, v)]);
+    pts.sort((p, q) => p[0] - q[0]);
+    const n = out.length;
+    let maxRho = 0;
+    let j = 0;
+    for (let k = 0; k < n; k++) {
+        const psi = (Math.PI * k) / (n - 1);
+        while (j < pts.length - 2 && pts[j + 1][0] < psi) j++;
+        const [p0, r0] = pts[j];
+        const [p1, r1] = pts[j + 1];
+        let rho: number;
+        if (psi <= p0) rho = r0;
+        else if (psi >= p1) rho = r1;
+        else rho = r0 + ((r1 - r0) * (psi - p0)) / (p1 - p0);
+        out[k] = rho;
+        if (rho > maxRho) maxRho = rho;
+    }
+    if (!(maxRho > 0)) return out.fill(1);
+    for (let k = 0; k < n; k++) out[k] /= maxRho;
+    return out;
+}
+
 /**
  * World-space shadow limb. b_c is in the hero group's local space;
  * HeroStarSystem.scale is the cosmological expansion (physics.lambda).

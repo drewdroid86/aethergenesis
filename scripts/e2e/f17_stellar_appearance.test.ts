@@ -11,6 +11,7 @@ import {
     RemnantPhase, BLACK_HOLE_PRESETS, DEFAULT_BLACK_HOLE_PRESET, BH_MAX_SPIN,
     kerrIscoRadius, kerrHorizonRadius, blackHoleImpactParameter, blackHoleEmissionRadius,
     novikovThorneShape, novikovThorneTemperatureRatio, blackHoleDiskRedshift,
+    kerrShadowProfile, BH_SHADOW_PROFILE_SAMPLES,
 } from '../../src/simulation/phases/RemnantPhase';
 import { DEFAULT_CONSTANTS } from '../../src/types/physics';
 
@@ -198,4 +199,47 @@ test('F17: display grade follows output conversion and never lifts the shadow', 
     const shader = source('src/shaders/grade.frag.glsl');
     assert.ok(shader.includes('smoothstep(0.02, 0.15,'));
     assert.ok(shader.includes('0.004 * grainMask'));
+});
+
+test('F17: Kerr shadow profile is a D that only cuts into the b_c circle', () => {
+    assert.equal(BH_SHADOW_PROFILE_SAMPLES, 17);
+    assert.ok(Array.from(kerrShadowProfile(0, Math.PI / 2)).every((r) => r === 1), 'spin 0 is the Schwarzschild circle');
+    for (const spin of [0.6, 0.95, 0.998]) {
+        const p = Array.from(kerrShadowProfile(spin, Math.PI / 2));
+        assert.equal(p.length, BH_SHADOW_PROFILE_SAMPLES);
+        near(Math.max(...p), 1, 1e-9, `a=${spin}: outline touches the core limb`);
+        assert.ok(p.every((r) => r > 0.8 && r <= 1 + 1e-9), `a=${spin}: radii stay inside the core sphere`);
+    }
+    // Film spin: modest (~2%), the reason Interstellar used a = 0.6.
+    assert.ok(Math.min(...kerrShadowProfile(0.6, Math.PI / 2)) > 0.97, 'film D stays subtle');
+    // Near-maximal spin, edge-on: the prograde side (ψ = 0) is a near-vertical
+    // chord, so its horizontal reach ρ cos ψ holds while ψ grows; the receding
+    // side (ψ = π) is round, so its reach falls away.
+    const hi = kerrShadowProfile(0.998, Math.PI / 2);
+    const step = Math.PI / (BH_SHADOW_PROFILE_SAMPLES - 1);
+    const reach = (k: number) => hi[k] * Math.abs(Math.cos(k * step));
+    const last = BH_SHADOW_PROFILE_SAMPLES - 1;
+    for (const k of [1, 2]) {
+        const prograde = reach(k) / reach(0);
+        const receding = reach(last - k) / reach(last);
+        assert.ok(prograde > 0.97, `prograde chord at k=${k}: ${prograde}`);
+        assert.ok(prograde > receding, `prograde side flatter than receding at k=${k}: ${prograde} vs ${receding}`);
+    }
+    assert.ok(reach(last - 2) / reach(last) < 0.95, `receding side is round: ${reach(last - 2) / reach(last)}`);
+    // Face-on the outline is nearly round whatever the spin.
+    assert.ok(Math.min(...kerrShadowProfile(0.95, 0.05)) > 0.98, 'face-on stays round');
+});
+
+test('F17: cinematic pass draws the D outline and an n = 1 sub-ring from the hole spin', () => {
+    const cinematic = source('src/shaders/cinematic.frag.glsl');
+    assert.ok(cinematic.includes('uniform float uShadowProfile[17]'));
+    assert.ok(cinematic.includes('float rS = rE * shadowProfileAt(dirN)'));
+    assert.ok(cinematic.includes('horizonMask = smoothstep(rS - edge, rS, dist)'));
+    assert.ok(cinematic.includes('float dRing = dist - rS'), 'knife-edge ring follows the D');
+    assert.ok(cinematic.includes('abs(dist - rS * 1.075)'), 'n = 1 sub-ring sits just outside');
+    assert.ok(cinematic.includes('if (dist < rE) theta = rE * 1.02'), 'the cut side samples light, not the round core');
+    const pipeline = source('src/rendering/pipeline.ts');
+    assert.ok(pipeline.includes('kerrShadowProfile(spin, inclination, profile)'));
+    assert.ok(pipeline.includes("getObjectByName('bhDisk')"), 'spin comes from the disk preset');
+    assert.ok(pipeline.includes('crossVectors(normal, toCamera)'), 'D faces the approaching limb');
 });

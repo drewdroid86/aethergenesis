@@ -7,7 +7,17 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CinematicPassShader } from './shaders/stellar';
 import gradeFragmentShader from '../shaders/grade.frag.glsl?raw';
 import { STELLAR_CONSTANTS, PHASES } from '../core/constants';
-import { blackHoleInFrontOfCamera, blackHoleWorldShadowRadius } from '../simulation/phases/RemnantPhase';
+import {
+    blackHoleInFrontOfCamera, blackHoleWorldShadowRadius,
+    kerrShadowProfile, BH_SHADOW_PROFILE_SAMPLES,
+} from '../simulation/phases/RemnantPhase';
+
+const _shadowNormal = new THREE.Vector3();
+const _shadowQuat = new THREE.Quaternion();
+const _shadowView = new THREE.Vector3();
+const _shadowAxisWorld = new THREE.Vector3();
+const _shadowA = new THREE.Vector3();
+const _shadowB = new THREE.Vector3();
 
 export class Pipeline {
     composer: EffectComposer;
@@ -20,6 +30,8 @@ export class Pipeline {
     // BOLT: Cached vector instances to avoid per-frame allocations during 60/120fps render loop
     private _tempV: THREE.Vector3 = new THREE.Vector3();
     private _screenPos: THREE.Vector2 = new THREE.Vector2(0.5, 0.5);
+    private _shadowSpin = 0;
+    private _shadowInclination = Math.PI / 2;
     private _viewportAspect: number = 1.0;
     // Resting bloom. updateLensing tightens this while a black hole is in front
     // so the photon ring and disk don't bloom into a soft blob.
@@ -51,6 +63,10 @@ export class Pipeline {
         this.cinematicPass = new ShaderPass(CinematicPassShader);
         this.cinematicPass.material.name = 'CinematicPassMaterial';
         this.cinematicPass.material.customProgramCacheKey = () => 'cinematic_pass_material';
+        // Kerr D-shadow inputs (cinematic.frag.glsl). Declared here so the
+        // shared CinematicPassShader stays the plain lens; all 1 = circle.
+        this.cinematicPass.uniforms.uShadowProfile = { value: new Float32Array(BH_SHADOW_PROFILE_SAMPLES).fill(1) };
+        this.cinematicPass.uniforms.uShadowAxis = { value: new THREE.Vector2(1, 0) };
         this.composer.addPass(this.cinematicPass);
 
         this.outputPass = new OutputPass();
@@ -148,6 +164,7 @@ export class Pipeline {
                     ? camera.aspect
                     : this._viewportAspect;
         }
+        if (inFront && screenRadius > 0) this.updateShadowShape(selectedStar, camera);
 
         // Bloom tightens only while the shadow is large enough to read. A wide
         // speck keeps the resting bloom so the field is not regraded, and the
@@ -172,6 +189,51 @@ export class Pipeline {
         }
         this.composer.setSize(width, height);
         this.bloomPass.resolution.set(width, height);
+    }
+
+    /**
+     * Kerr D-shadow for the focused hole. Spin is the disk material's uSpin
+     * (RemnantPhase preset); the spin axis is the disk normal. The disk orbits
+     * about -normal (shader tangent (-sin, 0, cos)), so the approaching limb
+     * lies along normal × toCamera. A star without a disk mesh keeps the circle.
+     */
+    private updateShadowShape(selectedStar: any, camera: THREE.PerspectiveCamera): void {
+        const profile = this.cinematicPass.uniforms.uShadowProfile?.value as Float32Array | undefined;
+        const axisUniform = this.cinematicPass.uniforms.uShadowAxis?.value as THREE.Vector2 | undefined;
+        if (!profile || !axisUniform) return;
+        const disk = typeof selectedStar?.getObjectByName === 'function'
+            ? selectedStar.getObjectByName('bhDisk') as THREE.Mesh | undefined
+            : undefined;
+        const spinValue = (disk?.material as THREE.ShaderMaterial | undefined)?.uniforms?.uSpin?.value;
+        const spin = typeof spinValue === 'number' && Number.isFinite(spinValue) ? spinValue : 0;
+        if (!disk || spin <= 0) {
+            if (this._shadowSpin !== 0) profile.fill(1);
+            this._shadowSpin = 0;
+            return;
+        }
+        disk.updateWorldMatrix(true, false);
+        const normal = _shadowNormal.set(0, 1, 0).applyQuaternion(disk.getWorldQuaternion(_shadowQuat)).normalize();
+        const center = disk.getWorldPosition(_shadowA);
+        const toCamera = _shadowView.copy(camera.position).sub(center);
+        if (toCamera.lengthSq() < 1e-12) return;
+        toCamera.normalize();
+        const inclination = Math.acos(Math.min(1, Math.abs(normal.dot(toCamera))));
+        if (Math.abs(spin - this._shadowSpin) > 1e-4 || Math.abs(inclination - this._shadowInclination) > 0.01) {
+            kerrShadowProfile(spin, inclination, profile);
+            this._shadowSpin = spin;
+            this._shadowInclination = inclination;
+        }
+        // Screen direction of the approaching limb, aspect-corrected like the shader's delta.
+        const approach = _shadowAxisWorld.crossVectors(normal, toCamera);
+        if (approach.lengthSq() < 1e-8) return; // face-on: the outline is round anyway
+        const step = Math.max(1e-4, 0.01 * camera.position.distanceTo(center));
+        const tip = _shadowB.copy(center).addScaledVector(approach.normalize(), step);
+        center.project(camera);
+        tip.project(camera);
+        const aspect = this.cinematicPass.uniforms.uAspectRatio?.value || 1;
+        axisUniform.set((tip.x - center.x) * aspect, tip.y - center.y);
+        if (axisUniform.lengthSq() > 1e-12) axisUniform.normalize();
+        else axisUniform.set(1, 0);
     }
 
     setBloomStrength(strength: number) {
