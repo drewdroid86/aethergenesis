@@ -50,7 +50,7 @@ chrome = spawn(process.env.CHROME_PATH || '/usr/bin/chromium', ['--headless', '-
   await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 640, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: 'http://127.0.0.1:4175/__appearance__' });
   await new Promise(r => setTimeout(r, 300));
-  for (const name of ['betelgeuse', 'sirius', 'protostar', 'black-hole', 'black-hole-face', 'black-hole-edge', 'black-hole-wide', 'black-hole-behind', 'sirius-low']) {
+  for (const name of ['betelgeuse', 'sirius', 'protostar', 'black-hole', 'black-hole-face', 'black-hole-edge', 'black-hole-wide', 'black-hole-behind', 'black-hole-physics', 'sirius-low']) {
     const result = await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
       const THREE = await import(${JSON.stringify(threeUrl)});
       const { Pipeline } = await import('/src/rendering/pipeline.ts');
@@ -75,6 +75,7 @@ chrome = spawn(process.env.CHROME_PATH || '/usr/bin/chromium', ['--headless', '-
       const bh = name.startsWith('black-hole');
       const phase = name === 'betelgeuse' ? new RedGiantPhase(1,3600) : name === 'protostar' ? new ProtostarPhase(1) : bh ? new RemnantPhase(21.2) : new MainSequencePhase(2.063,1);
       phase.init(group);
+      if (name === 'black-hole-physics') phase.setBlackHolePreset('physics');
       phase.show(); phase.setOpacity?.(1);
       if (bh) {
         phase.update(0,12,camera.position,DEFAULT_CONSTANTS,1.55,false,1);
@@ -111,7 +112,7 @@ chrome = spawn(process.env.CHROME_PATH || '/usr/bin/chromium', ['--headless', '-
     assert.equal(data.badPrograms, 0);
     assert.equal(data.glError, 0, `${name}: WebGL errors`);
     assert.equal(data.passCount, 5, 'scene, bloom, lens, output, display grade');
-    if (['black-hole', 'black-hole-face', 'black-hole-edge'].includes(name)) {
+    if (['black-hole', 'black-hole-face', 'black-hole-edge', 'black-hole-physics'].includes(name)) {
       assert.ok(data.lens > 0.9);
       assert.deepEqual(data.center.slice(0, 3), [0, 0, 0], `${name}: shadow stays black`);
     } else {
@@ -123,7 +124,7 @@ chrome = spawn(process.env.CHROME_PATH || '/usr/bin/chromium', ['--headless', '-
     writeFileSync(`${out}/${label}-${name}.png`, Buffer.from(shot.data, 'base64'));
   }
   assert.deepEqual(errors, [], 'no browser runtime errors');
-  console.log(`All 9 rendered scenarios passed. Screenshots: ${out}`);
+  console.log(`All 10 rendered scenarios passed. Screenshots: ${out}`);
 } finally {
   ws?.close(); chrome?.kill('SIGKILL'); await vite.close();
   await new Promise(r=>setTimeout(r,200)); rmSync(profile,{recursive:true,force:true});
