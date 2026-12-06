@@ -1,5 +1,6 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import * as http from 'http';
+import { randomUUID } from 'node:crypto';
 import { StellarState as CoreStellarState } from './StellarPhysics';
 import { isOriginAllowed } from '../utils/security';
 
@@ -46,13 +47,47 @@ export interface SimBroadcast {
 
 export interface SimEvent {
     event: string;
+    sessionId?: string;
     target_id?: string;
     parameters?: Record<string, unknown>;
 }
 
 const handlers: ((event: SimEvent) => void)[] = [];
 const clients = new Set<WebSocket>();
+const sessionsById = new Map<string, WebSocket>();
+const sessionIdBySocket = new Map<WebSocket, string>();
 let wss: WebSocketServer | null = null;
+let activeControlToken: string | undefined;
+
+function isControlClient(ws: WebSocket): boolean {
+    return Boolean(activeControlToken && ws.protocol === activeControlToken);
+}
+
+function notifySessionClosed(sessionId: string): void {
+    const payload = JSON.stringify({ type: 'session_closed', sessionId });
+    for (const client of clients) {
+        if (isControlClient(client) && client.readyState === WebSocket.OPEN) {
+            try {
+                client.send(payload);
+            } catch {
+                // Suppressed per rules
+            }
+        }
+    }
+}
+
+function removeClient(ws: WebSocket, notifyControl = true): void {
+    clients.delete(ws);
+    clientMetadataMap.delete(ws);
+    const sessionId = sessionIdBySocket.get(ws);
+    if (sessionId !== undefined) {
+        sessionIdBySocket.delete(ws);
+        sessionsById.delete(sessionId);
+        if (notifyControl) {
+            notifySessionClosed(sessionId);
+        }
+    }
+}
 
 // Security: Strict event whitelist to prevent arbitrary command injection
 const ALLOWED_EVENTS = ['force_supernova', 'advance_1gyr', 'reset'];
@@ -80,7 +115,7 @@ export function unregisterEventHandler(handler: (event: SimEvent) => void): void
     }
 }
 
-export function broadcastSimState(state: SimBroadcast, exclude?: WebSocket): void {
+export function broadcastSimState(state: SimBroadcast, exclude?: WebSocket, sessionId?: string): void {
     if (!wss) return;
     try {
         // Security: Defensive entity clamping to prevent DoS via broadcast amplification
@@ -89,6 +124,7 @@ export function broadcastSimState(state: SimBroadcast, exclude?: WebSocket): voi
 
         const payload = JSON.stringify({
             type: 'state',
+            ...(sessionId !== undefined ? { sessionId } : {}),
             data: {
                 ...state,
                 orbital,
@@ -96,7 +132,7 @@ export function broadcastSimState(state: SimBroadcast, exclude?: WebSocket): voi
             }
         });
         for (const client of clients) {
-            if (client !== exclude && client.readyState === WebSocket.OPEN) {
+            if (client !== exclude && isControlClient(client) && client.readyState === WebSocket.OPEN) {
                 try {
                     client.send(payload);
                 } catch {
@@ -123,6 +159,7 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
     if (controlToken && (controlToken === expectedToken || controlToken === 'default_secret')) {
         throw new Error('WS_CONTROL_TOKEN must be distinct from WS_TOKEN and the default placeholder.');
     }
+    activeControlToken = controlToken;
 
     wss = new WebSocketServer({
         server,
@@ -171,8 +208,7 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
         for (const ws of clients) {
             const clientWithAlive = ws as WebSocket & { isAlive?: boolean };
             if (clientWithAlive.isAlive === false) {
-                clients.delete(ws);
-                clientMetadataMap.delete(ws);
+                removeClient(ws);
                 try {
                     ws.terminate();
                 } catch {
@@ -184,8 +220,7 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
             try {
                 ws.ping();
             } catch {
-                clients.delete(ws);
-                clientMetadataMap.delete(ws);
+                removeClient(ws);
                 try {
                     ws.terminate();
                 } catch {
@@ -214,6 +249,18 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
         }
 
         clients.add(ws);
+        if (!isControlClient(ws)) {
+            const sessionId = randomUUID();
+            sessionsById.set(sessionId, ws);
+            sessionIdBySocket.set(ws, sessionId);
+            if (ws.readyState === WebSocket.OPEN) {
+                try {
+                    ws.send(JSON.stringify({ type: 'hello', sessionId }));
+                } catch {
+                    // Suppressed per rules
+                }
+            }
+        }
         
         ws.on('message', (message: string | Buffer | ArrayBuffer | Buffer[]) => {
             // Security: Per-client rate limiting
@@ -282,16 +329,22 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
 
                         // Security: Limit number of entities to prevent DoS via broadcast amplification
                         if (isValidStellar && orbitalCount <= 500 && astrobiologyCount <= 500) {
-                            // Forward simulation state to all other clients (specifically MCP servers)
-                            broadcastSimState(data.data, ws);
+                            // Forward simulation state only to control clients, tagged with sessionId
+                            const sessionId = sessionIdBySocket.get(ws);
+                            broadcastSimState(data.data, ws, sessionId);
                         }
                     }
                 } else if (data.type === 'event' || data.event) {
-                    if (!controlToken || ws.protocol !== controlToken) return;
+                    if (!isControlClient(ws)) return;
                     const eventName = data.event || data.data?.event;
 
                     // Security: Whitelist validation to prevent arbitrary event injection
                     if (typeof eventName !== 'string' || !ALLOWED_EVENTS.includes(eventName)) {
+                        return;
+                    }
+
+                    const sessionId = data.sessionId ?? data.data?.sessionId;
+                    if (typeof sessionId !== 'string' || !sessionsById.has(sessionId)) {
                         return;
                     }
 
@@ -305,6 +358,7 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
                     // Dispatch incoming event to handlers
                     const simEvent: SimEvent = {
                         event: eventName,
+                        sessionId,
                         target_id: target_id as string | undefined,
                         parameters: parameters as Record<string, unknown> | undefined
                     };
@@ -318,15 +372,14 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
                         }
                     });
                     
-                    // Broadcast event to all other clients (specifically frontend browser)
-                    const eventPayload = JSON.stringify({ type: 'event', ...simEvent });
-                    for (const client of clients) {
-                        if (client !== ws && client.readyState === WebSocket.OPEN) {
-                            try {
-                                client.send(eventPayload);
-                            } catch {
-                                // Suppressed
-                            }
+                    // Deliver event only to the targeted browser session
+                    const targetSocket = sessionsById.get(sessionId);
+                    if (targetSocket && targetSocket.readyState === WebSocket.OPEN) {
+                        const eventPayload = JSON.stringify({ type: 'event', ...simEvent });
+                        try {
+                            targetSocket.send(eventPayload);
+                        } catch {
+                            // Suppressed
                         }
                     }
                 }
@@ -336,13 +389,11 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
         });
         
         ws.on('close', () => {
-            clients.delete(ws);
-            clientMetadataMap.delete(ws);
+            removeClient(ws);
         });
         
         ws.on('error', () => {
-            clients.delete(ws);
-            clientMetadataMap.delete(ws);
+            removeClient(ws);
         });
     });
 }
@@ -370,6 +421,9 @@ export function closeWebSocketServer(): Promise<void> {
         }
         clients.clear();
         clientMetadataMap.clear();
+        sessionsById.clear();
+        sessionIdBySocket.clear();
+        activeControlToken = undefined;
 
         const currentWss = wss;
         wss = null;
