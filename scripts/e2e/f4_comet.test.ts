@@ -428,13 +428,12 @@ test('F4-T4-51: AstrobiologyEngine Climate Hysteresis & HABITABILITY_CONFIG Tuna
   assert.strictEqual(state.climateState, 'habitable', 'Planet must collapse out of runaway greenhouse when below greenhouseExitK');
 });
 
-test('F4-T4-52: CometSystem and PlanetarySystem Time-Scale and Rate Configuration', () => {
+test('F4-T4-52: CometSystem and PlanetarySystem Unified Dynamics Clock', () => {
   const scene = new THREE.Scene();
   const cometSystem = new CometSystem(scene);
-  assert.strictEqual(cometSystem.yearsPerSecond, 0.15, 'CometSystem yearsPerSecond must default to 0.15');
+  assert.strictEqual((cometSystem as any).yearsPerSecond, undefined, 'CometSystem.yearsPerSecond must be removed in favor of unified dynamicsTimeYears');
 
   const sun = createStellarState('hero_star', 1.0, 0.02, 4.6e9);
-  // Verify update works cleanly with stellarState, appTime, and optional position
   assert.doesNotThrow(() => {
     cometSystem.update(sun, 1.0, new THREE.Vector3(0, 0, 0));
   }, 'CometSystem.update should execute without throwing');
@@ -444,7 +443,7 @@ test('F4-T4-52: CometSystem and PlanetarySystem Time-Scale and Rate Configuratio
   (starObj as any).mass = 1.0;
   (starObj as any).phase = PHASES.MAIN_SEQUENCE;
   const planetSystem = new PlanetarySystem(starObj);
-  assert.strictEqual(planetSystem.orbitSpeedScale, 0.005, 'PlanetarySystem orbitSpeedScale must default to 0.005');
+  assert.strictEqual((planetSystem as any).orbitSpeedScale, undefined, 'PlanetarySystem.orbitSpeedScale must be removed in favor of unified dynamicsTimeYears');
   assert.ok(planetSystem.proceduralOrbits.length > 0, 'PlanetarySystem must generate procedural orbits');
 
   // Verify procedural orbital speeds match unscaled Keplerian angular frequency
@@ -453,32 +452,30 @@ test('F4-T4-52: CometSystem and PlanetarySystem Time-Scale and Rate Configuratio
     assert.ok(Math.abs(po.baseOmega - rawOmega) < 1e-6, 'po.baseOmega must store unscaled Keplerian rate');
   }
 
-  // Verify runtime mutation of orbitSpeedScale dynamically affects evaluated angle
+  // Verify dynamicsTimeYears directly drives theta = phaseOffset + dynamicsTimeYears * baseOmega
   const p0 = planetSystem.proceduralOrbits[0];
-  const appTime = 50.0;
   const m4 = new THREE.Matrix4();
 
-  // Baseline at default 0.005
-  planetSystem.update(0.016, appTime);
+  const t1 = 0.25;
+  planetSystem.update(0.016, 10.0, null, false, 1.0, undefined, 1.0, t1);
   (planetSystem as any).instancedMesh.getMatrixAt(0, m4);
-  const angleDefault = Math.atan2(m4.elements[14], m4.elements[12]);
-  const expectedDefault = Math.atan2(
-    Math.sin(p0.phaseOffset + appTime * p0.baseOmega * 0.005),
-    Math.cos(p0.phaseOffset + appTime * p0.baseOmega * 0.005)
+  const angle1 = Math.atan2(m4.elements[14], m4.elements[12]);
+  const expected1 = Math.atan2(
+    Math.sin(p0.phaseOffset + t1 * p0.baseOmega),
+    Math.cos(p0.phaseOffset + t1 * p0.baseOmega)
   );
-  assert.ok(Math.abs(angleDefault - expectedDefault) < 1e-5, 'Planet position at default scale must match expected angle');
+  assert.ok(Math.abs(angle1 - expected1) < 1e-5, 'Planet position must match phaseOffset + dynamicsTimeYears * baseOmega');
 
-  // Mutate post-construction to 0.01 (2x speed)
-  planetSystem.orbitSpeedScale = 0.01;
-  planetSystem.update(0.016, appTime);
+  const t2 = 0.5;
+  planetSystem.update(0.016, 10.0, null, false, 1.0, undefined, 1.0, t2);
   (planetSystem as any).instancedMesh.getMatrixAt(0, m4);
-  const angleDoubled = Math.atan2(m4.elements[14], m4.elements[12]);
-  const expectedDoubled = Math.atan2(
-    Math.sin(p0.phaseOffset + appTime * p0.baseOmega * 0.01),
-    Math.cos(p0.phaseOffset + appTime * p0.baseOmega * 0.01)
+  const angle2 = Math.atan2(m4.elements[14], m4.elements[12]);
+  const expected2 = Math.atan2(
+    Math.sin(p0.phaseOffset + t2 * p0.baseOmega),
+    Math.cos(p0.phaseOffset + t2 * p0.baseOmega)
   );
-  assert.ok(Math.abs(angleDoubled - expectedDoubled) < 1e-5, 'Planet position at mutated scale must match dynamic rate');
-  assert.notStrictEqual(angleDoubled.toFixed(3), angleDefault.toFixed(3), 'Mutated scale must change planet position');
+  assert.ok(Math.abs(angle2 - expected2) < 1e-5, 'Planet position at later dynamicsTimeYears must match expected angle');
+  assert.notStrictEqual(angle2.toFixed(3), angle1.toFixed(3), 'Advancing dynamicsTimeYears must move planet');
 
   planetSystem.dispose();
 });

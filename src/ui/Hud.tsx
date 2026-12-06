@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Activity, Check, Copy, Crosshair, Navigation, Pause, Play, Plus, Search, Volume2, VolumeX } from 'lucide-react';
 import { audioEngine } from '../audio/AudioEngine';
+import { DYNAMICS_RATE } from '../constants/simulation';
 
 export interface HudProps {
     uiRefs: {
@@ -501,7 +502,7 @@ export const CosmicAgeCard: React.FC<CosmicAgeCardProps> = ({
             <div className="w-full min-w-0 px-4 py-3 sm:px-6 lg:px-8 sm:py-4 bg-[rgba(8,8,20,0.6)] backdrop-blur-2xl border border-[rgba(126,184,255,0.2)] rounded-2xl flex flex-col items-center group pointer-events-auto">
                 <div className="flex flex-wrap justify-between w-full items-center gap-2 mb-3">
                     <span className="text-[9px] uppercase tracking-widest text-[#7EB8FF] truncate">
-                        Global Cosmic Age (Gyr) <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity ml-2 text-[8px] text-[#C084FC] hidden sm:inline">[Arrows to Seek]</span>
+                        Stellar Age (Gyr) <span className="text-white/50 ml-1.5">· Orbital {timeScale === 'cosmic' ? `×${DYNAMICS_RATE.cosmic} yr/s` : '1×'}</span> <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity ml-2 text-[8px] text-[#C084FC] hidden sm:inline">[Arrows to Seek]</span>
                     </span>
                     <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0 max-w-full">
                         <div

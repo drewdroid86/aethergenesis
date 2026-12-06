@@ -8,6 +8,7 @@ import { detectPerformanceTier, getNumStarsForTier } from '../utils/performance'
 import { Pipeline } from '../rendering/pipeline';
 import { createStellarState, StellarState, StellarPhase, PhaseTransitionEvent, computeMainSequenceLifetime } from '../simulation/StellarPhysics';
 import { PHASES, STELLAR_CONSTANTS } from './constants';
+import { DYNAMICS_RATE } from '../constants/simulation';
 import { PlanetarySystemQueue } from '../rendering/systems/PlanetarySystem';
 import type { BodyRosterEntry } from '../rendering/systems/PlanetarySystem';
 import { actionLog } from '../simulation/ActionLog';
@@ -51,6 +52,10 @@ export class Engine {
     physicsConstants: PhysicsConstants = DEFAULT_CONSTANTS;
     cosmicAge: number = 5.0;
     simulatedTimeYears: number = 0;
+    /** Unified orbital/comet dynamics clock (years), advanced once per unpaused frame. */
+    dynamicsTimeYears: number = 0;
+    /** Optional temporary dynamics rate override (e.g. staged encounter slow-motion), yr/s. */
+    dynamicsRateOverride: number | null = null;
     timeScale: 'cosmic' | 'realtime' = 'cosmic';
     nbodyBuffer: Float32Array | null = null;
     /**
@@ -89,6 +94,10 @@ export class Engine {
             const delta = Math.max(0.001, Math.min((now - this._lastFrameTime) / 1000, 0.05));
             this._lastFrameTime = now;
             
+            if (!this.isPaused) {
+                const dynamicsRate = this.dynamicsRateOverride ?? DYNAMICS_RATE[this.timeScale];
+                this.dynamicsTimeYears += delta * dynamicsRate;
+            }
             if (!this.isPaused && this.isPlayingCosmic && !this.isGlobalScrubbing) {
                 const elapsedYears = this.timeScale === 'cosmic' ? delta * 200000000 : delta / 31557600;
                 this.simulatedTimeYears += elapsedYears;
@@ -504,7 +513,8 @@ export class Engine {
                  this._frustum,
                  protostarFlicker,
                  isFocused ? nbodyBuffer : null,
-                 this.renderer
+                 this.renderer,
+                 this.dynamicsTimeYears
              );
         }
 
@@ -517,7 +527,7 @@ export class Engine {
             const targetStarPos = targetStar?.position;
             const targetStarMass = targetStar?.currentMass ?? targetStar?.mass ?? 1.0;
             // Comet phase visibility updates continuously during scrubber drags into non-MS phases
-            this.cometSystem.update(this.getStellarState(), this.appTime, targetStarPos);
+            this.cometSystem.update(this.getStellarState(), this.dynamicsTimeYears, targetStarPos);
             this.dysonSwarmSystem.update(this.highestKardashevTier, this.appTime, targetStarPos, this.isPaused || isScrubbing ? 0 : delta);
             // Belt rocks occupy the same radii as the accretion disk. On a
             // black hole they are the jagged band across the shadow, so the

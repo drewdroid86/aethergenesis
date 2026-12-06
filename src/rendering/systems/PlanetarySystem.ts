@@ -500,13 +500,6 @@ export class PlanetarySystem {
         seed: number;
     }[] = [];
     public proceduralOrbits: ProceduralOrbit[] = [];
-
-    /**
-     * Keplerian rate scale (sim-years advanced per real second). Default 0.005 → ~3.3 min/orbit for Earth-analog.
-     * Note: 30× slower than CometSystem (0.15 yr/s) — intentional visual design so planetary orbits
-     * remain smooth and trackable, while showcase comets sweep at an accelerated rate.
-     */
-    public orbitSpeedScale: number = 0.005;
     
     private group: THREE.Group;
     public parent: THREE.Object3D;
@@ -837,7 +830,7 @@ export class PlanetarySystem {
     /**
      * Update orbits: evaluates live nbodyBuffer if focused star; evaluates unique procedural Keplerian orbits otherwise.
      */
-    update(delta: number, appTime: number, buffer?: Float32Array | null, lowDetail?: boolean, globalFade: number = 1.0, redGiantScale?: number, strongForce = 1): void {
+    update(delta: number, appTime: number, buffer?: Float32Array | null, lowDetail?: boolean, globalFade: number = 1.0, redGiantScale?: number, strongForce = 1, dynamicsTimeYears: number = appTime): void {
         const star = this.parent as any;
         const isRedGiant = star.phase === PHASES.RED_GIANT;
         
@@ -965,7 +958,7 @@ export class PlanetarySystem {
                 bScale = po.scale;
                 bSeed = po.seed;
                 bType = po.type;
-                const theta = po.phaseOffset + appTime * po.baseOmega * this.orbitSpeedScale;
+                const theta = po.phaseOffset + dynamicsTimeYears * po.baseOmega;
                 const r = po.semiMajorAxis_au * 12.0;
                 x = Math.cos(theta) * r;
                 y = 0.0;

@@ -5,6 +5,7 @@ import { Engine } from '../../core/engine';
 import { HeroStarSystem } from '../../rendering/systems/HeroStarSystem';
 import { NebulaSystem } from '../../rendering/systems/NebulaSystem';
 import { PHASES, STELLAR_CONSTANTS } from '../../core/constants';
+import { DYNAMICS_RATE, ENCOUNTER_DYNAMICS_RATE } from '../../constants/simulation';
 import { PhysicsConstants, DEFAULT_CONSTANTS } from '../../types/physics';
 import { getNumStarsForTier, PerformanceTier } from '../../utils/performance';
 import { OrbitalBody, buildWorkerBodiesFromOrbits, keplerianToCartesian } from '../../simulation/OrbitalMechanics';
@@ -134,17 +135,19 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         if (engineRef.current) engineRef.current.timeScale = timeScale;
     }, [timeScale]);
 
-    // Sync worker time scale when timeScale state changes
-    useEffect(() => {
+    const restoreDynamicsRate = useCallback(() => {
         encounterStarRef.current = null;
-        if (nbodyWorkerRef.current) {
-            const dt = timeScale === 'cosmic' ? 0.3 : 0.05;
-            nbodyWorkerRef.current.postMessage({
-                type: 'UPDATE_TIMESTEP',
-                payload: { dt_yr: dt }
-            });
-        }
-    }, [timeScale]);
+        if (engineRef.current) engineRef.current.dynamicsRateOverride = null;
+        nbodyWorkerRef.current?.postMessage({
+            type: 'SET_DYNAMICS_RATE',
+            payload: { yr_per_s: DYNAMICS_RATE[timeScaleRef.current] }
+        });
+    }, []);
+
+    // Sync worker dynamics rate when timeScale state changes
+    useEffect(() => {
+        restoreDynamicsRate();
+    }, [timeScale, restoreDynamicsRate]);
 
     // Astrobiology UI State
     const [astrobiologyData, setAstrobiologyData] = useState<any[]>([]);
@@ -249,10 +252,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
     const loadStarPreset = useCallback((preset: any) => {
         setIsCatalogOpen(false);
         if (!preset) return;
-        encounterStarRef.current = null;
-        nbodyWorkerRef.current?.postMessage({ type: 'UPDATE_TIMESTEP', payload: {
-            dt_yr: timeScaleRef.current === 'cosmic' ? 0.3 : 0.05,
-        } });
+        restoreDynamicsRate();
         const star = selectedStarRef.current || engineRef.current?.heroStars[0];
         if (star) {
             star.applyPreset(preset, engineRef.current?.renderer, engineRef.current?.cosmicAge, engineRef.current?.physicsConstants);
@@ -271,7 +271,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             setSelectedStar(star);
             centerOnStar();
         }
-    }, [selectedStarRef, setSelectedStar, centerOnStar, invalidateNBodySnapshot]);
+    }, [selectedStarRef, setSelectedStar, centerOnStar, invalidateNBodySnapshot, restoreDynamicsRate]);
 
     const addBodyToSimulation = useCallback((elements: any) => {
         setIsCatalogOpen(false);
@@ -464,7 +464,8 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             }
         } else engine.forceSupernova();
         lastSyncedWorkerMassRef.current = star.currentMass;
-        worker.postMessage({ type: 'UPDATE_TIMESTEP', payload: { dt_yr: 0.00035 } });
+        engine.dynamicsRateOverride = ENCOUNTER_DYNAMICS_RATE;
+        worker.postMessage({ type: 'SET_DYNAMICS_RATE', payload: { yr_per_s: ENCOUNTER_DYNAMICS_RATE } });
         engine.isPaused = false;
         engine.isPlayingCosmic = true;
         setIsPaused(false);
@@ -602,12 +603,29 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 const worker = new Worker(new URL('../../simulation/nbodyWorker.ts', import.meta.url), { type: 'module' });
                 nbodyWorkerRef.current = worker;
                 
+                let lastDriftWarnMs = 0;
                 worker.onmessage = (e) => {
                     if ((e.data.type === 'UPDATE' || e.data.type === 'ROSTER') && e.data.generation !== workerGeneration) return;
                     if (e.data.type === 'UPDATE') {
                         nbodyBufferRef.current = e.data.buffer;
                         if (engineRef.current) {
                             engineRef.current.nbodyBuffer = e.data.buffer;
+                            const workerSimYr = e.data.sim_time_yr;
+                            const engineDynYr = engineRef.current.dynamicsTimeYears;
+                            if (
+                                typeof workerSimYr === 'number' &&
+                                Number.isFinite(workerSimYr) &&
+                                engineDynYr > 1.0 &&
+                                Math.abs(workerSimYr - engineDynYr) / engineDynYr > 0.05
+                            ) {
+                                const nowMs = performance.now();
+                                if (nowMs - lastDriftWarnMs >= 5000) {
+                                    lastDriftWarnMs = nowMs;
+                                    console.warn(
+                                        `[nbody] dynamics clock drift >5%: worker=${workerSimYr.toFixed(3)} yr, engine=${engineDynYr.toFixed(3)} yr`
+                                    );
+                                }
+                            }
                         }
                     } else if (e.data.type === 'ROSTER') {
                         // Stable-id roster channel (NOT the UPDATE stream):
@@ -662,7 +680,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                         bodies: [],
                         generation: workerGeneration,
                         centralMass_solar: centralMass,
-                        dt_yr: timeScaleRef.current === 'cosmic' ? 0.3 : 0.05,
+                        yr_per_s: DYNAMICS_RATE[timeScaleRef.current],
                         isRunning: !isPausedRef.current
                     }
                 });
@@ -823,10 +841,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
 
                     const focusedStar = selectedStarRef.current ?? engine.heroStars[0];
                     if (encounterStarRef.current && encounterStarRef.current !== focusedStar) {
-                        encounterStarRef.current = null;
-                        nbodyWorkerRef.current?.postMessage({ type: 'UPDATE_TIMESTEP', payload: {
-                            dt_yr: timeScaleRef.current === 'cosmic' ? 0.3 : 0.05,
-                        } });
+                        restoreDynamicsRate();
                     }
                     if (focusedStar && nbodyWorkerRef.current) {
                         const bounds = focusedStar.planetarySystem?.destructionBounds(physicsRef.current.strongForce || 1);
