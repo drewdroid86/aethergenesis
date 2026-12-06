@@ -10,7 +10,7 @@
 
 *13.8 billion years of cosmic evolution — your rules, your physics, your universe.*
 
-[![Version](https://img.shields.io/badge/version-3.0.0-purple?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.1.0-purple?style=flat-square)](CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![Three.js](https://img.shields.io/badge/Three.js-r184-000000?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org/)
@@ -53,7 +53,9 @@ graph TD
 - 🌟 **Planckian Blackbody Star Colors** — Star surface color continuously updates via physical temperature ($T \in [2,400\text{K}, 40,000\text{K}]$) across the H-R diagram.
 - ☀️ **Granulation & Sunspots** — Star surfaces feature domain-warped 5-octave FBM noise with high-frequency granulation detail, and cell-darkened sunspots (`starSurface.frag.glsl`).
 - 🌀 **Volumetric Gas Nebula** — Raymarched 3D gas cloud with emission lines, collapse dynamics, and unit-sphere scaling.
-- 🕳️ **Relativistic Black Hole Accretion Disk** — Features **Doppler beaming** (approaching edge is Doppler-shifted blue and brightened $1.6\times$, receding edge is redshifted to deep crimson and dimmed $0.4\times$) and screen-space gravitational lensing distortion (`cinematic.frag.glsl`).
+- 🕳️ **Gargantua-Style Kerr Black Hole** — Fake-Kerr accretion disk with spin-dependent BPT ISCO inner edge, Novikov–Thorne radial profile, Cunningham relativistic Doppler beaming/redshift, Bardeen D-shaped shadow with $n = 1$ photon sub-ring, screen-space gravitational lensing (`cinematic.frag.glsl`), and `film` (default) / `physics` presets.
+- ⏱️ **Unified Two-Clock Architecture** — Explicit separation between the stellar evolution clock (`2e8 yr/s` cosmic, `1 s/s` realtime) and the tick-rate-independent orbital/comet dynamics clock (`2.0 yr/s` cosmic, `1×` realtime) with dual HUD labels.
+- 🔒 **Session-Isolated WebSocket & MCP Control** — Server-assigned per-browser UUID sessions prevent cross-visitor state fan-out; MCP `sim-state` tracks per-session phase histories and exposes `list_sessions` and explicit `session_id` targeting.
 - ⚡ **Volumetric Pulsar Beams** — High-energy relativistic jets with 3D noise turbulence, cyan core glow, electric blue outer rims, and periodic time-dependent intensity modulation.
 - 💫 **Dynamic Planet Orbit Lines** — Concentric glowing cyan trajectory line loops (`LineLoop`) rendering Keplerian planetary orbits in real time.
 - 💥 **Supernova Shockwaves** — Dynamic radial UV wave displacement propagation during stellar supernova explosions.

@@ -9,7 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.1.0] - 2026-12-06
+
 ### Added
+- **Gargantua Phase 1 Black Hole** — Fake-Kerr accretion disk with spin-dependent BPT ISCO, Novikov–Thorne radial emission profile, Cunningham Doppler beaming/redshift, Bardeen D-shaped shadow, $n = 1$ photon sub-ring, and `film` (default) / `physics` presets (`#278`)
+- **Destruction Encounters & Supernova Phase** — Staged Supernova and Feed Black Hole encounters with cooling debris, tidal elongation, and worker roster retirement (`#266`)
+- **Unified Two-Clock Architecture** — Collapsed four separate orbital/comet clocks into explicit Evolution and tick-rate-independent Dynamics clocks (`DYNAMICS_RATE`, `engine.dynamicsTimeYears`, `SET_DYNAMICS_RATE`, dual HUD labels, `f32_unified_clocks.test.ts`) (`#280`)
+- **WebSocket Session Isolation & Multi-Session MCP** — Server-assigned UUID `sessionId` per browser, control-only state forwarding, targeted control events, `session_closed` notifications, and `list_sessions` / per-session `phaseHistory` in `server/mcp/sim-state.mjs` (`#279`)
 - Kroupa IMF mass sampling (`sampleKroupaMass()`) with literature citation (Kroupa 2001) for realistic stellar mass distribution
 - Steady-state stellar recycling — remnant stars recycle into new molecular clouds maintaining dynamic galactic population
 - Full Navigation Deck instrumentation: GalacticCompassGimbal, TacticalRadar, BoresightScanner, SpatialLabelsLayer 2D collision, YouAreHereBadge, TargetLockHUD, CosmicScaleLadder, ScaleRuler, AttitudeIndicator
@@ -18,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Antigravity 2.0 plugin skills: `orbital-mechanics` and `astrobiology` (joining existing `stellar-physics` and `shader-optimization`)
 
 ### Fixed
+- Dropped bodies at rest no longer shrink the shared n-body substep and slow every orbit (`#277`)
+- Wave 2 audit fixes across scene/perf, stars/phases, planets/comets/n-body, and UI/HUD (`#271`–`#274`)
+- CI upgraded to Node 22/24, Dependabot enabled, and unused `nvm-install.sh` removed (`#275`, `#281`)
 - CI audit gate moved after test step with `continue-on-error`, resolved 7 transitive advisories
 - Real symplectic integrator energy conservation test replacing mock leapfrog
 - Comet position clamp raised from 200 AU to 1000 AU with console.warn on trigger
