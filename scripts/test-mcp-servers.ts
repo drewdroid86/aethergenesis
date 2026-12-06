@@ -1,5 +1,9 @@
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
+import http from 'node:http';
+import { once } from 'node:events';
 import path from 'node:path';
+import WebSocket from 'ws';
+import { initWebSocketServer, closeWebSocketServer } from '../src/simulation/SimStateSocket';
 
 interface JsonRpcMessage {
   jsonrpc: '2.0';
@@ -16,10 +20,10 @@ class McpTestClient {
   private pendingRequests: Map<number | string, { resolve: (response: JsonRpcMessage) => void; reject: (error: Error) => void }> = new Map();
   private buffer: string = '';
 
-  constructor(serverScript: string) {
+  constructor(serverScript: string, extraEnv: Record<string, string> = {}) {
     const fullPath = path.resolve(process.cwd(), serverScript);
     this.proc = spawn('node', [fullPath], {
-      env: { ...process.env, NODE_ENV: 'test', WS_CONTROL_TOKEN: 'mcp_test_control_token' },
+      env: { ...process.env, NODE_ENV: 'test', WS_CONTROL_TOKEN: 'mcp_test_control_token', ...extraEnv },
       stdio: ['pipe', 'pipe', 'pipe']
     });
 
@@ -237,8 +241,9 @@ async function runMcpTests() {
 
   // Test 3.1: List Tools
   const simTools = await simClient.sendRequest('tools/list');
-  assert(simTools.result?.tools?.length >= 5, 'sim-state should expose at least 5 tools');
-  console.log('  ✔ tools/list returns tool schemas');
+  assert(simTools.result?.tools?.length >= 6, 'sim-state should expose at least 6 tools including list_sessions');
+  assert(simTools.result.tools.some((t: any) => t.name === 'list_sessions'), 'sim-state must expose list_sessions');
+  console.log('  ✔ tools/list returns tool schemas including list_sessions');
 
   // Test 3.2: 503 Guard when no simulation state is available
   const stateRes = await simClient.sendRequest('tools/call', {
@@ -249,6 +254,75 @@ async function runMcpTests() {
   console.log('  ✔ get_stellar_state returns 503 when live simulation is offline');
 
   simClient.close();
+
+  // Test 3.3: Multi-session isolation — alternating states from two sessions produce no fake phase transitions
+  const origWsToken = process.env.WS_TOKEN;
+  const origControlToken = process.env.WS_CONTROL_TOKEN;
+  process.env.WS_TOKEN = 'mcp_public_test_token';
+  process.env.WS_CONTROL_TOKEN = 'mcp_test_control_token';
+  const wsHttpServer = http.createServer();
+  initWebSocketServer(wsHttpServer, ['http://localhost:3000']);
+  wsHttpServer.listen(0, '127.0.0.1');
+  await once(wsHttpServer, 'listening');
+  const wsAddr = wsHttpServer.address();
+  assert(wsAddr && typeof wsAddr !== 'string', 'WS test server should bind to a port');
+  const wsPort = (wsAddr as { port: number }).port;
+  const wsUrl = `ws://127.0.0.1:${wsPort}`;
+
+  const liveSimClient = new McpTestClient('server/mcp/sim-state.mjs', {
+    SIM_HOST: '127.0.0.1',
+    SIM_PORT: String(wsPort),
+  });
+  await liveSimClient.init();
+  await new Promise(r => setTimeout(r, 200));
+
+  const clientA = new WebSocket(wsUrl, 'mcp_public_test_token', { origin: 'http://localhost:3000' });
+  const clientB = new WebSocket(wsUrl, 'mcp_public_test_token', { origin: 'http://localhost:3000' });
+  const helloAP = once(clientA, 'message').then(([d]) => JSON.parse(d.toString()));
+  const helloBP = once(clientB, 'message').then(([d]) => JSON.parse(d.toString()));
+  await Promise.all([once(clientA, 'open'), once(clientB, 'open')]);
+  const [helloA, helloB] = await Promise.all([helloAP, helloBP]);
+
+  const sendPhase = (sock: WebSocket, phase: string, age: number) => {
+    sock.send(JSON.stringify({
+      type: 'state',
+      data: {
+        timestamp_ms: Date.now(),
+        stellar: { phase, spectralClass: 'G2V', mass_solar: 1, luminosity_solar: 1, radius_solar: 1, temperature_K: 5778, age_yr: age, sim_time_yr: age },
+        orbital: [],
+        astrobiology: [],
+      },
+    }));
+  };
+
+  // Alternate states from A (main_sequence) and B (red_giant)
+  sendPhase(clientA, 'main_sequence', 1e9);
+  sendPhase(clientB, 'red_giant', 6e9);
+  sendPhase(clientA, 'main_sequence', 1.1e9);
+  sendPhase(clientB, 'red_giant', 6.1e9);
+  await new Promise(r => setTimeout(r, 150));
+
+  const sessionsRes = await liveSimClient.sendRequest('tools/call', { name: 'list_sessions', arguments: {} });
+  const sessionsList = JSON.parse(sessionsRes.result.content[0].text);
+  assert(Array.isArray(sessionsList) && sessionsList.length === 2, 'list_sessions should return 2 live sessions');
+
+  const ambiguousRes = await liveSimClient.sendRequest('tools/call', { name: 'get_stellar_state', arguments: {} });
+  const ambiguousData = JSON.parse(ambiguousRes.result.content[0].text);
+  assert(ambiguousData.code === 400 && Array.isArray(ambiguousData.sessions) && ambiguousData.sessions.length === 2, 'omitting session_id with multiple live sessions must error and list sessions');
+
+  const histARes = await liveSimClient.sendRequest('tools/call', { name: 'get_phase_history', arguments: { session_id: helloA.sessionId } });
+  const histBRes = await liveSimClient.sendRequest('tools/call', { name: 'get_phase_history', arguments: { session_id: helloB.sessionId } });
+  assert(JSON.parse(histARes.result.content[0].text).length === 0, 'Session A must have 0 phase transitions when alternating with Session B');
+  assert(JSON.parse(histBRes.result.content[0].text).length === 0, 'Session B must have 0 phase transitions when alternating with Session A');
+  console.log('  ✔ Alternating states from two sessions produce zero fake phase transitions');
+
+  clientA.close();
+  clientB.close();
+  liveSimClient.close();
+  await closeWebSocketServer();
+  await new Promise<void>(resolve => wsHttpServer.close(() => resolve()));
+  if (origWsToken === undefined) delete process.env.WS_TOKEN; else process.env.WS_TOKEN = origWsToken;
+  if (origControlToken === undefined) delete process.env.WS_CONTROL_TOKEN; else process.env.WS_CONTROL_TOKEN = origControlToken;
 
   console.log('\n🎉 All Model Context Protocol (MCP) Integration Tests Passed Successfully!\n');
 }

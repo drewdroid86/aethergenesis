@@ -27,10 +27,66 @@ if (!WS_TOKEN) {
 
 const wsUrl = `ws://${SIM_HOST}:${SIM_PORT}`;
 
-let latestState = null;
-let phaseHistory = [];
-let lastPhase = null;
-let lastPhaseStartTime = null;
+const SESSION_TTL_MS = 5 * 60 * 1000;
+const sessions = new Map();
+
+function pruneStaleSessions(now = Date.now()) {
+  for (const [id, entry] of sessions.entries()) {
+    if (now - entry.lastSeen > SESSION_TTL_MS) {
+      sessions.delete(id);
+    }
+  }
+}
+
+function summarizeSessions() {
+  pruneStaleSessions();
+  return Array.from(sessions.entries()).map(([id, entry]) => ({
+    id,
+    phase: entry.state?.stellar?.phase ?? null,
+    age: entry.state?.stellar?.age_yr ?? null,
+    lastSeen: entry.lastSeen,
+  }));
+}
+
+function resolveSession(requestedId) {
+  pruneStaleSessions();
+  if (typeof requestedId === 'string' && requestedId.trim().length > 0) {
+    const id = requestedId.trim();
+    const entry = sessions.get(id);
+    if (!entry) {
+      return {
+        error: {
+          error: `Session "${id}" not found.`,
+          code: 404,
+          sessions: summarizeSessions(),
+        },
+      };
+    }
+    return { sessionId: id, entry };
+  }
+
+  if (sessions.size === 0) {
+    return {
+      error: {
+        error: 'No live simulation state available. Make sure the Vite dev server is running and the web page is open.',
+        code: 503,
+      },
+    };
+  }
+
+  if (sessions.size > 1) {
+    return {
+      error: {
+        error: 'Multiple live sessions are active. Specify session_id to select one.',
+        code: 400,
+        sessions: summarizeSessions(),
+      },
+    };
+  }
+
+  const [[sessionId, entry]] = sessions.entries();
+  return { sessionId, entry };
+}
 
 let ws = null;
 let reconnectDelay = 1000;
@@ -47,30 +103,47 @@ function connectWebSocket() {
   ws.on('message', (data) => {
     try {
       const msg = JSON.parse(data.toString());
-      if (msg.type === 'state') {
-        latestState = msg.data;
-        
-        // Track phase transitions automatically
-        if (latestState && latestState.stellar) {
-          const currentPhase = latestState.stellar.phase;
-          const currentAge = latestState.stellar.age_yr || 0;
-          
-          if (lastPhase !== null && lastPhase !== currentPhase) {
-            const duration = lastPhaseStartTime !== null ? (currentAge - lastPhaseStartTime) : null;
-            if (phaseHistory.length >= 200) phaseHistory.shift();
-            phaseHistory.push({
+      if (msg.type === 'session_closed' && typeof msg.sessionId === 'string') {
+        sessions.delete(msg.sessionId);
+        return;
+      }
+
+      if (msg.type === 'state' && typeof msg.sessionId === 'string' && msg.data) {
+        const now = Date.now();
+        pruneStaleSessions(now);
+        const existing = sessions.get(msg.sessionId) || {
+          state: null,
+          lastPhase: null,
+          lastPhaseStartTime: null,
+          phaseHistory: [],
+          lastSeen: now,
+        };
+        existing.state = msg.data;
+        existing.lastSeen = now;
+
+        // Track phase transitions per session automatically
+        if (existing.state && existing.state.stellar) {
+          const currentPhase = existing.state.stellar.phase;
+          const currentAge = existing.state.stellar.age_yr || 0;
+
+          if (existing.lastPhase !== null && existing.lastPhase !== currentPhase) {
+            const duration = existing.lastPhaseStartTime !== null ? (currentAge - existing.lastPhaseStartTime) : null;
+            if (existing.phaseHistory.length >= 200) existing.phaseHistory.shift();
+            existing.phaseHistory.push({
               phase: currentPhase,
               triggered_at_yr: currentAge,
               trigger_condition: 'Stellar evolution threshold reached',
               duration_yr: duration,
-              sim_time_yr: latestState.stellar.sim_time_yr || 0
+              sim_time_yr: existing.state.stellar.sim_time_yr || 0
             });
-            lastPhaseStartTime = currentAge;
-          } else if (lastPhase === null) {
-            lastPhaseStartTime = currentAge;
+            existing.lastPhaseStartTime = currentAge;
+          } else if (existing.lastPhase === null) {
+            existing.lastPhaseStartTime = currentAge;
           }
-          lastPhase = currentPhase;
+          existing.lastPhase = currentPhase;
         }
+
+        sessions.set(msg.sessionId, existing);
       }
     } catch (err) {
       console.error('Error parsing WS message:', err.message);
@@ -98,12 +171,21 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [
       {
+        name: 'list_sessions',
+        description: 'List all currently active browser simulation sessions.',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+        },
+      },
+      {
         name: 'get_stellar_state',
         description: 'Get the live authoritative physics state of the hero star in the simulation.',
         inputSchema: {
           type: 'object',
           properties: {
             star_id: { type: 'string', description: 'ID of the star to query (default: hero_star)' },
+            session_id: { type: 'string', description: 'Target simulation session ID (optional when only one session is live)' },
           },
         },
       },
@@ -114,6 +196,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: 'object',
           properties: {
             planet_id: { type: 'string', description: 'Specific planet ID, or "all" to get all planets' },
+            session_id: { type: 'string', description: 'Target simulation session ID (optional when only one session is live)' },
           },
         },
       },
@@ -124,6 +207,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: 'object',
           properties: {
             star_id: { type: 'string', description: 'Star ID to query' },
+            session_id: { type: 'string', description: 'Target simulation session ID (optional when only one session is live)' },
           },
         },
       },
@@ -132,12 +216,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         description: 'Get the current live positions and velocities of all bodies in the stellar system.',
         inputSchema: {
           type: 'object',
-          properties: {},
+          properties: {
+            session_id: { type: 'string', description: 'Target simulation session ID (optional when only one session is live)' },
+          },
         },
       },
       {
         name: 'trigger_simulation_event',
-        description: 'Send an event command to the live simulation.',
+        description: 'Send an event command to a live simulation session.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -146,6 +232,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               enum: ['force_supernova', 'advance_1gyr', 'reset'],
               description: 'The simulation event to trigger'
             },
+            session_id: { type: 'string', description: 'Target simulation session ID (optional when only one session is live)' },
             target_id: { type: 'string', description: 'Target body ID (optional)' },
             parameters: { type: 'object', description: 'Additional event parameters' }
           },
@@ -158,9 +245,35 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 
 // Handle tool calls
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const { name, arguments: args } = request.params;
+  const { name, arguments: args = {} } = request.params;
 
   try {
+    if (name === 'list_sessions') {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(summarizeSessions()),
+          },
+        ],
+      };
+    }
+
+    const resolved = resolveSession(args?.session_id);
+    if (resolved.error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(resolved.error),
+          },
+        ],
+      };
+    }
+
+    const { sessionId, entry } = resolved;
+    const latestState = entry.state;
+
     if (name === 'trigger_simulation_event') {
       const eventName = args.event;
       const targetId = args.target_id;
@@ -169,6 +282,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({
           type: 'event',
+          sessionId,
           event: eventName,
           target_id: targetId,
           parameters: parameters
@@ -180,7 +294,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
               type: 'text',
               text: JSON.stringify({
                 success: true,
-                message: `Sent event command "${eventName}"; execution is not confirmed.`,
+                session_id: sessionId,
+                message: `Sent event command "${eventName}" to session "${sessionId}"; execution is not confirmed.`,
                 new_state_summary: latestState?.stellar ? {
                   phase: latestState.stellar.phase,
                   age_yr: latestState.stellar.age_yr,
@@ -238,7 +353,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         content: [
           {
             type: 'text',
-            text: JSON.stringify(phaseHistory),
+            text: JSON.stringify(entry.phaseHistory),
           },
         ],
       };
