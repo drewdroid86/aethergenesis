@@ -180,13 +180,6 @@ export class CometSystem {
     private precalcData: PrecalcComet[] = [];
     private tailPhases: Float32Array;
 
-    /**
-     * Sim-years advanced per real second. Default 0.15 → fastest comet orbits in ~37 s.
-     * Note: 30× faster than PlanetarySystem (0.005 yr/s) — intentional visual design so showcase
-     * comets actively sweep and develop tails within an observable session length.
-     */
-    public yearsPerSecond: number = 0.15;
-
     private _matrix = new THREE.Matrix4();
     private _posV = new THREE.Vector3();
     private _vel = new THREE.Vector3();
@@ -326,7 +319,7 @@ export class CometSystem {
         const debrisColors   = this.tidalDebrisMesh.geometry.attributes.dColor.array  as Float32Array;
         const debrisActives  = this.tidalDebrisMesh.geometry.attributes.dActive.array as Float32Array;
 
-        const simYears = appTime * this.yearsPerSecond;
+        const simYears = appTime;
         let anyDisrupted = false;
 
         for (let i = 0; i < this.precalcData.length; i++) {

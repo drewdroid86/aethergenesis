@@ -666,7 +666,7 @@ export class HeroStarSystem extends THREE.Group {
 
 
 
-    update(delta: number, appTime: number, cameraPos: THREE.Vector3, physics: PhysicsConstants, overrideT?: number, cosmicAge?: number, frustum?: THREE.Frustum, flicker: number = 1.0, nbodyBuffer: Float32Array | null = null, renderer?: THREE.WebGLRenderer): void {
+    update(delta: number, appTime: number, cameraPos: THREE.Vector3, physics: PhysicsConstants, overrideT?: number, cosmicAge?: number, frustum?: THREE.Frustum, flicker: number = 1.0, nbodyBuffer: Float32Array | null = null, renderer?: THREE.WebGLRenderer, dynamicsTimeYears: number = appTime): void {
         let targetProto = 0, targetMain = 0, targetRed = 0, targetSuper = 0, targetNs = 0;
         const effG = Math.max(0.01, physics.G);
         const expL = Math.max(0.1, physics.lambda);
@@ -853,7 +853,7 @@ export class HeroStarSystem extends THREE.Group {
         if (!isVisible && overrideT === undefined) {
             this._updateStarLight(globalFade);
             if (this.planetarySystem && nbodyBuffer != null) {
-                this.planetarySystem.update(delta, appTime, nbodyBuffer, false, globalFade);
+                this.planetarySystem.update(delta, appTime, nbodyBuffer, false, globalFade, undefined, 1, dynamicsTimeYears);
             }
             return;
         }
@@ -879,26 +879,26 @@ export class HeroStarSystem extends THREE.Group {
         } else if (this.phase === PHASES.MAIN_SEQUENCE) {
             targetMain = 1;
             this.mainSequencePhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, this.currentTemp);
-            this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade);
+            this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, undefined, 1, dynamicsTimeYears);
         } else if (this.phase === PHASES.RED_GIANT) {
             targetRed = 1;
             this.redGiantPhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, this.currentTemp, this.currentRadius);
             // Thread the live giant radius into update for per-planet scorch computation.
             if (this.planetarySystem) {
                 const redGiantScale = this.redGiantPhase.getCurrentScale(this.t, appTime, this.currentRadius);
-                this.planetarySystem.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, redGiantScale);
+                this.planetarySystem.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, redGiantScale, 1, dynamicsTimeYears);
             }
         } else if (this.phase === PHASES.SUPERNOVA) {
             targetSuper = 1;
             this.supernovaPhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, globalFade);
-            this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, undefined, physics.strongForce || 1);
+            this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, undefined, physics.strongForce || 1, dynamicsTimeYears);
             isFlashingNow = this.supernovaPhase?.isFlashing ?? false;
             if (isFlashingNow && !this._wasSupernovaFlashing) {
                 audioEngine.playSupernovaSound();
             }
         } else {
             this.remnantPhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, globalFade);
-            this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade);
+            this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, undefined, 1, dynamicsTimeYears);
             // Sub-BH remnants (< 15 Msun): targetNs drives remnant sphere opacity (reused for both WD <= 8 and NS > 8)
             if (this.mass < STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE) {
                 targetNs = 1;
