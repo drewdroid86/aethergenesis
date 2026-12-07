@@ -64,15 +64,37 @@ test('F30-2: applyStarLifecycleScrub updates phase, currentMass, and phaseName b
     assert.ok(star.currentMass < 0.6, `expected white dwarf remnant mass < 0.6, got ${star.currentMass}`);
 });
 
-test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd call applyStarLifecycleScrub and rekeyNBodyForStar', () => {
+test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd sync central mass without resetting live bodies', () => {
     const src = fs.readFileSync('src/utils/hooks/useSimulation.ts', 'utf8');
+    const helperIdx = src.indexOf('const syncWorkerCentralMass = useCallback(');
+    assert.ok(helperIdx !== -1, 'syncWorkerCentralMass helper must exist in useSimulation.ts');
     const scrubEndIdx = src.indexOf('const wrappedOnScrubEnd = useCallback(');
-    assert.ok(scrubEndIdx !== -1, 'wrappedOnScrubEnd must exist in useSimulation.ts');
-    const scrubEndBlock = src.slice(scrubEndIdx, scrubEndIdx + 800);
+    assert.ok(scrubEndIdx !== -1 && scrubEndIdx > helperIdx, 'wrappedOnScrubEnd must follow syncWorkerCentralMass');
+    const helperBlock = src.slice(helperIdx, scrubEndIdx);
+    assert.ok(
+        helperBlock.includes("type: 'UPDATE_CENTRAL_MASS'"),
+        'syncWorkerCentralMass must post UPDATE_CENTRAL_MASS'
+    );
+    assert.ok(
+        !helperBlock.includes('RESET_BODIES') && !helperBlock.includes('rekeyNBodyForStar'),
+        'syncWorkerCentralMass must not reset the worker roster'
+    );
+
+    const scrubEndEnd = src.indexOf('return {', scrubEndIdx);
+    const scrubEndBlock = src.slice(scrubEndIdx, scrubEndEnd !== -1 ? scrubEndEnd : scrubEndIdx + 800);
     assert.ok(
         scrubEndBlock.includes('applyStarLifecycleScrub(star, star.t, cosmicAgeVal, effG)'),
         'wrappedOnScrubEnd must call applyStarLifecycleScrub'
     );
+    assert.ok(
+        scrubEndBlock.includes('syncWorkerCentralMass(star)'),
+        'wrappedOnScrubEnd must sync central mass via syncWorkerCentralMass'
+    );
+    assert.ok(
+        !scrubEndBlock.includes('rekeyNBodyForStar(') && !scrubEndBlock.includes('invalidateNBodySnapshot'),
+        'wrappedOnScrubEnd must not call rekeyNBodyForStar or invalidateNBodySnapshot'
+    );
+
     const keyIdx = src.indexOf('onKeyDown: (e: React.KeyboardEvent, global: boolean)');
     assert.ok(keyIdx !== -1, 'onKeyDown handler must exist in useSimulation.ts');
     const keyEnd = src.indexOf('currentSeed:', keyIdx);
@@ -82,11 +104,88 @@ test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd call applyStarLifecyc
         'onKeyDown star branch must call applyStarLifecycleScrub to sync birthAge, phase, and mass'
     );
     assert.ok(
-        keyBlock.includes('rekeyNBodyForStar(star, engineRef.current.renderer, nbodyWorkerRef.current)'),
-        'onKeyDown star branch must re-key N-body worker via shared rekeyNBodyForStar helper'
+        keyBlock.includes('syncWorkerCentralMass(star)'),
+        'onKeyDown star branch must sync central mass via syncWorkerCentralMass'
+    );
+    assert.ok(
+        !keyBlock.includes('rekeyNBodyForStar(') && !keyBlock.includes('invalidateNBodySnapshot'),
+        'onKeyDown star branch must not call rekeyNBodyForStar or invalidateNBodySnapshot'
     );
     assert.ok(
         keyBlock.includes('${perc}% of Stellar Lifecycle (${phaseName})'),
         'onKeyDown star branch must format aria-valuetext with the updated phaseName'
     );
+});
+
+test('F30-4: UPDATE_CENTRAL_MASS preserves procedural and spawned bodies without snapping to seed orbits', async () => {
+    const posted: any[] = [];
+    (globalThis as any).self = {
+        onmessage: null as any,
+        postMessage: (msg: any) => { posted.push(msg); },
+    };
+    const { physicsTickInner } = await import('../../src/simulation/nbodyWorker.ts');
+    const dispatch = (type: string, payload: any) => {
+        (globalThis as any).self.onmessage({ data: { type, payload } });
+    };
+
+    const twoPi = 2 * Math.PI;
+    const seedProcedural = { x: 1.0, y: 0, z: 0 };
+    const seedSpawned = { x: 0, y: 2.0, z: 0 };
+
+    // INIT with fixed-step dt_yr (wall-clock independent)
+    dispatch('INIT', {
+        bodies: [],
+        centralMass_solar: 1.0,
+        dt_yr: 0.05,
+        isRunning: false,
+        generation: 1,
+    });
+
+    // Seed one procedural planet via RESET_BODIES
+    dispatch('RESET_BODIES', {
+        bodies: [{
+            id: 'preset_body_0',
+            type: 'planet',
+            mass_solar: 3e-6,
+            radius_km: 6371,
+            position_au: { ...seedProcedural },
+            velocity_au_yr: { x: 0, y: twoPi, z: 0 },
+        }],
+        centralMass_solar: 1.0,
+        generation: 2,
+    });
+
+    // Add a user-spawned body via ADD_BODY
+    dispatch('ADD_BODY', {
+        body: {
+            id: 'spawned_custom',
+            type: 'planet',
+            mass_solar: 3e-6,
+            radius_km: 6371,
+            position_au: { ...seedSpawned },
+            velocity_au_yr: { x: -twoPi / Math.sqrt(2.0), y: 0, z: 0 },
+        },
+    });
+
+    // Advance several fixed-step ticks so both bodies evolve away from their seed positions
+    for (let i = 0; i < 5; i++) {
+        physicsTickInner();
+    }
+    const beforeBuf = new Float32Array(posted.filter(m => m.type === 'UPDATE').at(-1).buffer);
+    assert.strictEqual(beforeBuf.length, 14, 'UPDATE buffer must hold 2 bodies (14 floats) before mass update');
+
+    // Sync a slightly different central mass (e.g. red-giant mass loss) and tick again
+    posted.length = 0;
+    dispatch('UPDATE_CENTRAL_MASS', { centralMass_solar: 0.85 });
+    assert.strictEqual(posted.filter(m => m.type === 'ROSTER').length, 0, 'UPDATE_CENTRAL_MASS must not replace the roster');
+    physicsTickInner();
+
+    const afterBuf = new Float32Array(posted.filter(m => m.type === 'UPDATE').at(-1).buffer);
+    assert.strictEqual(afterBuf.length, 14, 'UPDATE buffer must still hold 2 bodies (14 floats) after scrub mass sync');
+
+    // Neither body may snap back to its seed position
+    const distProcFromSeed = Math.hypot(afterBuf[0] - seedProcedural.x, afterBuf[1] - seedProcedural.y, afterBuf[2] - seedProcedural.z);
+    const distSpawnFromSeed = Math.hypot(afterBuf[7] - seedSpawned.x, afterBuf[8] - seedSpawned.y, afterBuf[9] - seedSpawned.z);
+    assert.ok(distProcFromSeed > 0.2, `procedural planet must not snap back to seed (dist=${distProcFromSeed})`);
+    assert.ok(distSpawnFromSeed > 0.2, `spawned body must not snap back to seed (dist=${distSpawnFromSeed})`);
 });

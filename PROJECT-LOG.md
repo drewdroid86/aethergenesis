@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-06 — Age scrub keeps spawned bodies (Codex #272) (Gemini)
+- **Cause:** `wrappedOnScrubEnd` and the selected-star `onKeyDown` handler in `src/utils/hooks/useSimulation.ts` called `invalidateNBodySnapshot()` and `rekeyNBodyForStar(...)`, which posts `RESET_BODIES` built only from `planetarySystem.proceduralOrbits`. Any scrub—even within the main sequence—deleted user-spawned or catalog-added `ADD_BODY` objects and snapped procedural planets back to their initial seed orbits.
+- **Change:** Kept `applyStarLifecycleScrub(...)` in both handlers and replaced the `invalidateNBodySnapshot()` + `rekeyNBodyForStar(...)` pair with a hook-local `syncWorkerCentralMass` helper posting `UPDATE_CENTRAL_MASS` with the star's phase-aware `currentMass ?? mass` and updating `lastSyncedWorkerMassRef.current` (dropping the unused `invalidateNBodySnapshot` dep from `wrappedOnScrubEnd`). All other `rekeyNBodyForStar` paths (star select, preset load, recycle, tap select, deselect) remain unchanged.
+- **Test:** Updated `F30-3` in `scripts/e2e/f30_keyscrub_sync_birthage.test.ts` to assert both handlers call `applyStarLifecycleScrub` and post `UPDATE_CENTRAL_MASS` without calling `rekeyNBodyForStar` or `invalidateNBodySnapshot`, and added `F30-4` exercising `nbodyWorker.ts` (`INIT` fixed-step `dt_yr`, `RESET_BODIES` + `ADD_BODY`, ticks, `UPDATE_CENTRAL_MASS`, tick) to verify both bodies stay in the 14-float buffer without snapping back to seed positions.
+
 ### 2026-11-30 — Gargantua Phase 1: fake-Kerr disk, D-shadow, film default (Claude Code)
 - Source: "Gargantua-Style Black Hole for AetherGenesis" research report (phased plan; Phase 1 recommended ship point). The report did not read the code; Phase 0 audit against `RemnantPhase.ts`, `cinematic.frag.glsl`, `pipeline.ts`:
   - `BH_DISK_INNER = 1.15` is b_c itself (shadow limb, scene units at 21.2 M☉), not 1.15 × shadow radius. The disk mesh is an apparent image whose inner edge is the limb, b_c = √27 r_g; r_g = 0.2213 mesh units. Outer edge 4.8 = 21.7 r_g (≈ 10.8 r_s), outer fade from 18 r_g.
