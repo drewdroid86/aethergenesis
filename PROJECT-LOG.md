@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-06 — Phone panels: one at a time with a switch (Codex #274) (Gemini)
+- **Cause:** At `<=480px`, selecting a star with astrobiology data mounted both `InspectPanel` (`z-30`) and `AstrobiologyPanel` (`z-10`) in the same `max-[480px]:top-[calc(40vh_+_0.5rem)]` 21vh slot. Stellar Telemetry spanned full width over the Astrobiology Report, hiding its header and controls, while closing either panel deselected the star.
+- **Change:** Added `phonePanel` (`'telemetry' | 'astro'`) state in `src/components/AetherGenesis.tsx` resetting to `'telemetry'` on `selectedStar` changes, and added optional `phoneHidden` (`max-[480px]:hidden` on root) and `onPhoneSwitch` (phone-only `min-[481px]:hidden`, `>=44×44px` header toggle labeled "Astrobiology" in `InspectPanel` and "Telemetry" in `AstrobiologyPanel`) props. `AetherGenesis` passes complementary `phoneHidden` values and supplies `onPhoneSwitch` only when `astrobiologyData.length > 0`. Desktop (`>=481px`) layout and existing `f7`/`F27-1..3` contracts are unchanged.
+- **Test:** Extended `scripts/e2e/f27_phone_selected_panels.test.ts` with `F27-4`, `F27-5`, and `F27-6` verifying root `phoneHidden` support, phone-only `>=44px` switch buttons in both headers, and complementary `phoneHidden` / gated `onPhoneSwitch` wiring in `AetherGenesis.tsx`.
+
 ### 2026-11-30 — Gargantua Phase 1: fake-Kerr disk, D-shadow, film default (Claude Code)
 - Source: "Gargantua-Style Black Hole for AetherGenesis" research report (phased plan; Phase 1 recommended ship point). The report did not read the code; Phase 0 audit against `RemnantPhase.ts`, `cinematic.frag.glsl`, `pipeline.ts`:
   - `BH_DISK_INNER = 1.15` is b_c itself (shadow limb, scene units at 21.2 M☉), not 1.15 × shadow radius. The disk mesh is an apparent image whose inner edge is the limb, b_c = √27 r_g; r_g = 0.2213 mesh units. Outer edge 4.8 = 21.7 r_g (≈ 10.8 r_s), outer fade from 18 r_g.
