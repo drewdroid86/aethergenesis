@@ -8,10 +8,8 @@ let isRunning = false;
 const centralSofteningSq = 1e-8; // minimal central softening (1e-4 AU) preserves close-in exoplanet gravity
 const pairSofteningSq = 0.0001; // pairwise softening prevents close-approach slingshot tunneling
 let dt_yr = 1.0 / 365.25; // fallback fixed step for deterministic unit tests
-let dynamicsRate_yrPerSec: number | null = null;
-let lastTickMs: number | null = null;
+let engineDriven = false;
 let simTime_yr = 0;
-const MAX_WALL_DT_SEC = 0.25;
 let tickTimeout: any = null;
 let dtAccumulator = 0;
 let generation = 0;
@@ -235,17 +233,17 @@ self.onmessage = (e) => {
         } else {
             centralMass_solar = 1.0;
         }
-        if (Number.isFinite(payload.yr_per_s) && payload.yr_per_s > 0) {
-            dynamicsRate_yrPerSec = payload.yr_per_s;
-        } else if (Number.isFinite(payload.dt_yr) && payload.dt_yr > 0) {
-            dynamicsRate_yrPerSec = null;
-            dt_yr = payload.dt_yr;
+        if (payload.clock === 'engine') {
+            engineDriven = true;
         } else {
-            dynamicsRate_yrPerSec = null;
-            dt_yr = 1.0 / 365.25;
+            engineDriven = false;
+            if (Number.isFinite(payload.dt_yr) && payload.dt_yr > 0) {
+                dt_yr = payload.dt_yr;
+            } else {
+                dt_yr = 1.0 / 365.25;
+            }
         }
         simTime_yr = 0;
-        lastTickMs = null;
         recomputeTMin();
         resetEventState();
         emitRoster();
@@ -289,22 +287,15 @@ self.onmessage = (e) => {
             clearTimeout(tickTimeout);
             tickTimeout = null;
             dtAccumulator = 0;
-            lastTickMs = null;
         } else if (!isRunning) {
             dtAccumulator = 0;
-            lastTickMs = null;
         } else if (isRunning && !tickTimeout) {
-            lastTickMs = performance.now();
             physicsTick();
         }
-    } else if (type === 'SET_DYNAMICS_RATE') {
-        if (Number.isFinite(payload?.yr_per_s) && payload.yr_per_s > 0) {
-            dynamicsRate_yrPerSec = payload.yr_per_s;
-            if (isRunning && lastTickMs === null) {
-                lastTickMs = performance.now();
-            }
-        } else {
-            console.warn('[nbody] SET_DYNAMICS_RATE rejected: invalid yr_per_s', payload?.yr_per_s);
+    } else if (type === 'ADVANCE') {
+        const dt = payload?.dt_yr;
+        if (engineDriven && typeof dt === 'number' && Number.isFinite(dt) && dt > 0) {
+            dtAccumulator += dt;
         }
     } else if (type === 'UPDATE_CENTRAL_MASS') {
         const nextMass = payload?.centralMass_solar ?? e.data?.centralMass_solar;
@@ -618,16 +609,7 @@ export function physicsTickInner() {
     // Accumulate requested timestep and consume in fixed MAX_PHYSICS_DT chunks.
     // Cap accumulator at 5x max batch size to prevent unbounded accumulation on
     // long tab stalls. PH1: drops are now logged instead of silent.
-    if (dynamicsRate_yrPerSec !== null) {
-        const nowMs = performance.now();
-        const wallDtSec = lastTickMs === null
-            ? 0
-            : Math.max(0, Math.min((nowMs - lastTickMs) / 1000, MAX_WALL_DT_SEC));
-        lastTickMs = nowMs;
-        dtAccumulator += dynamicsRate_yrPerSec * wallDtSec;
-    } else {
-        dtAccumulator += dt_yr;
-    }
+    if (!engineDriven) dtAccumulator += dt_yr;
     const accumulatorCap = MAX_PHYSICS_DT * MAX_SUBSTEPS * 5;
     if (dtAccumulator > accumulatorCap) {
         discardedTime_yr += dtAccumulator - accumulatorCap;

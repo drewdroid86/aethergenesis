@@ -74,6 +74,7 @@ export class Engine {
 
     // Tick callback for decoupled integrations
     onTick: ((delta: number, appTime: number) => void) | null = null;
+    onDynamicsAdvance: ((dtYr: number) => void) | null = null;
 
     /**
      * M2: forwarded from each HeroStarSystem's onRecycle (wired in
@@ -96,7 +97,9 @@ export class Engine {
             
             if (!this.isPaused) {
                 const dynamicsRate = this.dynamicsRateOverride ?? DYNAMICS_RATE[this.timeScale];
-                this.dynamicsTimeYears += delta * dynamicsRate;
+                const dynDeltaYr = delta * dynamicsRate;
+                this.dynamicsTimeYears += dynDeltaYr;
+                if (dynDeltaYr > 0) this.onDynamicsAdvance?.(dynDeltaYr);
             }
             if (!this.isPaused && this.isPlayingCosmic && !this.isGlobalScrubbing) {
                 const elapsedYears = this.timeScale === 'cosmic' ? delta * 200000000 : delta / 31557600;
@@ -626,6 +629,7 @@ export class Engine {
     dispose() {
         this.stop();
         this.onTick = null;
+        this.onDynamicsAdvance = null;
         if (this.pipeline) {
             this.pipeline.dispose();
         }
