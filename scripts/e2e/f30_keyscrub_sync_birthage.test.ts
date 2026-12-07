@@ -64,20 +64,23 @@ test('F30-2: applyStarLifecycleScrub updates phase, currentMass, and phaseName b
     assert.ok(star.currentMass < 0.6, `expected white dwarf remnant mass < 0.6, got ${star.currentMass}`);
 });
 
-test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd sync central mass without resetting live bodies', () => {
+test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd preserve live bodies and populate empty planetary phases', () => {
     const src = fs.readFileSync('src/utils/hooks/useSimulation.ts', 'utf8');
-    const helperIdx = src.indexOf('const syncWorkerCentralMass = useCallback(');
-    assert.ok(helperIdx !== -1, 'syncWorkerCentralMass helper must exist in useSimulation.ts');
+    const helperIdx = src.indexOf('const syncWorkerAfterScrub = useCallback(');
+    assert.ok(helperIdx !== -1, 'syncWorkerAfterScrub helper must exist in useSimulation.ts');
     const scrubEndIdx = src.indexOf('const wrappedOnScrubEnd = useCallback(');
-    assert.ok(scrubEndIdx !== -1 && scrubEndIdx > helperIdx, 'wrappedOnScrubEnd must follow syncWorkerCentralMass');
+    assert.ok(scrubEndIdx !== -1 && scrubEndIdx > helperIdx, 'wrappedOnScrubEnd must follow syncWorkerAfterScrub');
     const helperBlock = src.slice(helperIdx, scrubEndIdx);
     assert.ok(
         helperBlock.includes("type: 'UPDATE_CENTRAL_MASS'"),
-        'syncWorkerCentralMass must post UPDATE_CENTRAL_MASS'
+        'syncWorkerAfterScrub must post UPDATE_CENTRAL_MASS when live bodies already exist'
     );
     assert.ok(
-        !helperBlock.includes('RESET_BODIES') && !helperBlock.includes('rekeyNBodyForStar'),
-        'syncWorkerCentralMass must not reset the worker roster'
+        helperBlock.includes('const hasLiveBodies = (engine?.nbodyRoster?.length ?? 0) > 0;') &&
+            helperBlock.includes('!hasLiveBodies') &&
+            helperBlock.includes('star.phase === PHASES.MAIN_SEQUENCE') &&
+            helperBlock.includes('rekeyNBodyForStar(star, engine.renderer, worker)'),
+        'syncWorkerAfterScrub must gate rekeyNBodyForStar on an empty roster scrubbing into MAIN_SEQUENCE'
     );
 
     const scrubEndEnd = src.indexOf('return {', scrubEndIdx);
@@ -87,12 +90,12 @@ test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd sync central mass wit
         'wrappedOnScrubEnd must call applyStarLifecycleScrub'
     );
     assert.ok(
-        scrubEndBlock.includes('syncWorkerCentralMass(star)'),
-        'wrappedOnScrubEnd must sync central mass via syncWorkerCentralMass'
+        scrubEndBlock.includes('syncWorkerAfterScrub(star)'),
+        'wrappedOnScrubEnd must sync worker via syncWorkerAfterScrub'
     );
     assert.ok(
         !scrubEndBlock.includes('rekeyNBodyForStar(') && !scrubEndBlock.includes('invalidateNBodySnapshot'),
-        'wrappedOnScrubEnd must not call rekeyNBodyForStar or invalidateNBodySnapshot'
+        'wrappedOnScrubEnd must not unconditionally call rekeyNBodyForStar or invalidateNBodySnapshot'
     );
 
     const keyIdx = src.indexOf('onKeyDown: (e: React.KeyboardEvent, global: boolean)');
@@ -104,12 +107,12 @@ test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd sync central mass wit
         'onKeyDown star branch must call applyStarLifecycleScrub to sync birthAge, phase, and mass'
     );
     assert.ok(
-        keyBlock.includes('syncWorkerCentralMass(star)'),
-        'onKeyDown star branch must sync central mass via syncWorkerCentralMass'
+        keyBlock.includes('syncWorkerAfterScrub(star)'),
+        'onKeyDown star branch must sync worker via syncWorkerAfterScrub'
     );
     assert.ok(
         !keyBlock.includes('rekeyNBodyForStar(') && !keyBlock.includes('invalidateNBodySnapshot'),
-        'onKeyDown star branch must not call rekeyNBodyForStar or invalidateNBodySnapshot'
+        'onKeyDown star branch must not unconditionally call rekeyNBodyForStar or invalidateNBodySnapshot'
     );
     assert.ok(
         keyBlock.includes('${perc}% of Stellar Lifecycle (${phaseName})'),
