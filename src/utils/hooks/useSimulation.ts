@@ -1048,6 +1048,31 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         onScrubMove(e);
     }, [onScrubMove]);
 
+    const syncWorkerAfterScrub = useCallback((star: HeroStarSystem) => {
+        const worker = nbodyWorkerRef.current;
+        if (!worker) return;
+        const rawMass = star.currentMass ?? star.mass;
+        const mass = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 1.0;
+        const engine = engineRef.current;
+        const hasLiveBodies = (engine?.nbodyRoster?.length ?? 0) > 0;
+        if (
+            engine &&
+            !hasLiveBodies &&
+            star.phase === PHASES.MAIN_SEQUENCE &&
+            (!star.planetarySystem || engine.nbodyRoster !== null)
+        ) {
+            invalidateNBodySnapshot();
+            rekeyNBodyForStar(star, engine.renderer, worker);
+            lastSyncedWorkerMassRef.current = mass;
+            return;
+        }
+        worker.postMessage({
+            type: 'UPDATE_CENTRAL_MASS',
+            payload: { centralMass_solar: mass },
+        });
+        lastSyncedWorkerMassRef.current = mass;
+    }, [invalidateNBodySnapshot]);
+
     const wrappedOnScrubEnd = useCallback(() => {
         if (engineRef.current) engineRef.current.isScrubbing = false;
         onScrubEnd();
@@ -1056,14 +1081,9 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             const cosmicAgeVal = engineRef.current.cosmicAge ?? cosmicAgeRef.current ?? 5.0;
             const effG = Math.max(0.01, engineRef.current.physicsConstants?.G ?? physicsRef.current?.G ?? 1.0);
             applyStarLifecycleScrub(star, star.t, cosmicAgeVal, effG);
-            if (nbodyWorkerRef.current) {
-                invalidateNBodySnapshot();
-                rekeyNBodyForStar(star, engineRef.current.renderer, nbodyWorkerRef.current);
-                const rawMass = star.currentMass ?? star.mass;
-                lastSyncedWorkerMassRef.current = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 1.0;
-            }
+            syncWorkerAfterScrub(star);
         }
-    }, [onScrubEnd, selectedStarRef, cosmicAgeRef, invalidateNBodySnapshot]);
+    }, [onScrubEnd, selectedStarRef, cosmicAgeRef, syncWorkerAfterScrub]);
 
     return {
         selectedStar,
@@ -1119,12 +1139,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 const cosmicAgeVal = engineRef.current?.cosmicAge ?? cosmicAgeRef.current ?? 5.0;
                 const effG = Math.max(0.01, engineRef.current?.physicsConstants?.G ?? physicsRef.current?.G ?? 1.0);
                 const { percentage: perc, phaseName } = applyStarLifecycleScrub(star, t, cosmicAgeVal, effG);
-                if (engineRef.current && nbodyWorkerRef.current) {
-                    invalidateNBodySnapshot();
-                    rekeyNBodyForStar(star, engineRef.current.renderer, nbodyWorkerRef.current);
-                    const rawMass = star.currentMass ?? star.mass;
-                    lastSyncedWorkerMassRef.current = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 1.0;
-                }
+                syncWorkerAfterScrub(star);
                 e.currentTarget.setAttribute('aria-valuenow', perc.toString());
                 e.currentTarget.setAttribute('aria-valuetext', `${perc}% of Stellar Lifecycle (${phaseName})`);
             }
