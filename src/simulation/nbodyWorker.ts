@@ -633,12 +633,14 @@ export function physicsTickInner() {
     if (!(subDt > 0)) subDt = MAX_PHYSICS_DT;
 
     let steps = 0;
+    let advanced = false;
     while (dtAccumulator >= subDt && steps < MAX_SUBSTEPS) {
         integrate(subDt);
         simTime_yr += subDt;
         if (captureRadius_au > 0) retireDestroyedBodies();
         dtAccumulator -= subDt;
         steps++;
+        advanced = true;
     }
 
     // If accumulator has a non-zero residual smaller than subDt and no full step ran,
@@ -648,6 +650,7 @@ export function physicsTickInner() {
         simTime_yr += dtAccumulator;
         if (captureRadius_au > 0) retireDestroyedBodies();
         dtAccumulator = 0;
+        advanced = true;
     }
 
     // FIX-06: substep-cap guard — a pathological innermost orbit needing more
@@ -666,7 +669,12 @@ export function physicsTickInner() {
 
     // Close-approach physics events (COLLISION) ride the dedicated SIM_EVENT
     // channel — never the UPDATE buffer. Event-only: no merge physics here.
-    detectCollisions();
+    // Gate on actual integration advancement so idle engine-mode ticks (e.g.
+    // backgrounded tab with no ADVANCE) do not tick down cooldowns or emit
+    // duplicate COLLISION entries while frozen.
+    if (advanced) {
+        detectCollisions();
+    }
 
     emitBuffer();
 }

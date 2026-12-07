@@ -145,3 +145,41 @@ test('F32-5: Engine.start forwards dynDeltaYr to onDynamicsAdvance and useSimula
         'useSimulation must wire engine.onDynamicsAdvance to post ADVANCE messages'
     );
 });
+
+test('F32-6: idle engine-mode ticks without ADVANCE do not advance collision cooldowns or emit repeat COLLISION events', () => {
+    const overlapping = [
+        {
+            id: 'body_a',
+            type: 'planet',
+            mass_solar: 3e-6,
+            radius_km: 6371,
+            position_au: { x: 1.0, y: 0, z: 0 },
+            velocity_au_yr: { x: 0, y: 2 * Math.PI, z: 0 },
+        },
+        {
+            id: 'body_b',
+            type: 'planet',
+            mass_solar: 3e-6,
+            radius_km: 6371,
+            position_au: { x: 1.0, y: 1e-6, z: 0 },
+            velocity_au_yr: { x: 0, y: 2 * Math.PI, z: 0 },
+        },
+    ];
+
+    posted.length = 0;
+    dispatch('INIT', { bodies: overlapping, centralMass_solar: 1.0, clock: 'engine', isRunning: false });
+
+    // One real advance emits the initial COLLISION event
+    dispatch('ADVANCE', { dt_yr: 1e-6 });
+    physicsTickInner();
+    const initialCollisions = posted.filter(m => m.type === 'SIM_EVENT' && m.event?.type === 'COLLISION');
+    assert.equal(initialCollisions.length, 1, 'Expected initial COLLISION after first real ADVANCE');
+
+    // 700 idle ticks (> 600-tick cooldown) with no ADVANCE must not emit repeat COLLISION events
+    posted.length = 0;
+    for (let i = 0; i < 700; i++) {
+        physicsTickInner();
+    }
+    const idleCollisions = posted.filter(m => m.type === 'SIM_EVENT' && m.event?.type === 'COLLISION');
+    assert.equal(idleCollisions.length, 0, `Expected 0 COLLISION events during idle ticks, got ${idleCollisions.length}`);
+});
