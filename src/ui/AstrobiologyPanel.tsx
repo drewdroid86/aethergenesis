@@ -8,9 +8,18 @@ interface AstrobiologyPanelProps {
     selectedStar: any;
     onClose?: () => void;
     constantsOpen?: boolean;
+    phoneHidden?: boolean;
+    onPhoneSwitch?: () => void;
 }
 
-export const AstrobiologyPanel: React.FC<AstrobiologyPanelProps> = ({ data, selectedStar, onClose, constantsOpen = false }) => {
+export const AstrobiologyPanel: React.FC<AstrobiologyPanelProps> = ({
+    data,
+    selectedStar,
+    onClose,
+    constantsOpen = false,
+    phoneHidden = false,
+    onPhoneSwitch
+}) => {
     const [copied, setCopied] = useState(false);
     const [announcement, setAnnouncement] = useState('');
 
@@ -57,15 +66,25 @@ ${planet.civilizationTier > 0 ? `- Civilization: Type ${planet.civilizationTier}
             exit={{ opacity: 0, x: -20, filter: 'blur(10px)' }}
             role="region"
             aria-label="Astrobiology Report"
-            className={`absolute left-4 top-24 max-[480px]:top-[calc(40vh_+_0.5rem)] w-[calc(100vw-2rem)] max-w-80 max-h-[34vh] max-[480px]:max-h-[21vh] md:left-6 md:w-80 md:max-h-[calc(100vh-8rem)] overflow-y-auto pointer-events-auto custom-scrollbar z-10${constantsOpen ? ' min-[481px]:top-[calc(60vh_+_17rem)] max-[480px]:top-[calc(40vh_+_0.75rem)]' : ''}`}
+            className={`absolute left-4 top-24 max-[480px]:top-[calc(40vh_+_0.5rem)] w-[calc(100vw-2rem)] max-w-80 max-h-[34vh] max-[480px]:max-h-[21vh] md:left-6 md:w-80 md:max-h-[calc(100vh-8rem)] overflow-y-auto pointer-events-auto custom-scrollbar z-10${constantsOpen ? ' min-[481px]:top-[calc(60vh_+_17rem)] max-[480px]:top-[calc(40vh_+_0.75rem)]' : ''}${phoneHidden ? ' max-[480px]:hidden' : ''}`}
         >
             <div className="bg-black/40 backdrop-blur-md border border-white/10 rounded-2xl p-5 shadow-2xl">
-                <div className="flex items-center justify-between mb-4 pb-4 border-b border-white/10 group/header">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-4 border-b border-white/10 group/header">
                     <div className="flex items-center space-x-3">
                         <Activity className="w-5 h-5 text-emerald-400" />
                         <h2 className="text-lg font-medium text-white/90 font-mono tracking-wider">Astrobiology</h2>
                     </div>
                     <div className="flex items-center gap-2">
+                        {onPhoneSwitch && (
+                            <button
+                                type="button"
+                                onClick={onPhoneSwitch}
+                                className="min-[481px]:hidden min-h-[44px] min-w-[44px] px-2.5 inline-flex items-center justify-center rounded-lg border border-[#C084FC]/40 bg-[#C084FC]/15 text-[11px] font-mono uppercase tracking-wider text-[#E9D5FF] hover:bg-[#C084FC]/25 hover:text-white transition-colors focus-visible:ring-2 focus-visible:ring-[#C084FC] outline-none"
+                                aria-label="Telemetry"
+                            >
+                                Telemetry
+                            </button>
+                        )}
                         <button
                             onClick={copyReport}
                             className="text-[#7EB8FF]/70 hover:text-white transition-colors focus-visible:ring-2 focus-visible:ring-[#C084FC] outline-none rounded p-1 relative group/copy"
