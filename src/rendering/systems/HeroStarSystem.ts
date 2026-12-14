@@ -38,6 +38,19 @@ export function beginRecycleFrame(budget: number = MAX_RECYCLES_PER_FRAME): void
     recycleBudgetThisFrame = budget;
 }
 
+/** Below this loudness a supernova flash plays no sound (far-away stars). */
+export const SUPERNOVA_MIN_VOLUME = 0.05;
+
+/**
+ * Supernova loudness 0..1 from squared camera distance: 1 up close, 0.5 at the
+ * LOD fade distance (STELLAR_CONSTANTS.TRANSITIONS.FADE_THRESHOLD), then
+ * falling off with distance squared.
+ */
+export function supernovaVolumeForDistanceSq(distSq: number): number {
+    if (!Number.isFinite(distSq) || distSq < 0) return 0;
+    return 1 / (1 + distSq / STELLAR_CONSTANTS.TRANSITIONS.FADE_THRESHOLD);
+}
+
 // BOLT: Module-level helper to avoid closure overhead
 const stepOp = (current: number, target: number, speed: number) => {
     if (current < target) return Math.min(target, current + speed);
@@ -912,7 +925,12 @@ export class HeroStarSystem extends THREE.Group {
             this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, undefined, physics.strongForce || 1, dynamicsTimeYears);
             isFlashingNow = this.supernovaPhase?.isFlashing ?? false;
             if (isFlashingNow && !this._wasSupernovaFlashing) {
-                audioEngine.playSupernovaSound();
+                // Oct 16 review P2-4: attenuate by camera distance so every
+                // on-screen star going supernova no longer blasts at full
+                // gain. Half volume at the LOD fade distance; inaudible
+                // (skipped) beyond roughly 4x that distance.
+                const volume = supernovaVolumeForDistanceSq(distSq);
+                if (volume >= SUPERNOVA_MIN_VOLUME) audioEngine.playSupernovaSound(volume);
             }
         } else {
             this.remnantPhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, globalFade);

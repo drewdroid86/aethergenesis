@@ -72,3 +72,31 @@ test('F22: off-screen remnant/nebula transitions clear wantsLight and RED_GIANT 
         await vite.close();
     }
 });
+
+test('F22-2: supernova sound is attenuated by camera distance (Oct 16 review P2-4)', async () => {
+    const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+    try {
+        const [{ supernovaVolumeForDistanceSq, SUPERNOVA_MIN_VOLUME }, { STELLAR_CONSTANTS }] = await Promise.all([
+            vite.ssrLoadModule('/src/rendering/systems/HeroStarSystem.ts'),
+            vite.ssrLoadModule('/src/core/constants.ts'),
+        ]);
+        const fade = STELLAR_CONSTANTS.TRANSITIONS.FADE_THRESHOLD;
+        assert.equal(supernovaVolumeForDistanceSq(0), 1, 'full volume at the star');
+        assert.equal(supernovaVolumeForDistanceSq(fade), 0.5, 'half volume at the LOD fade distance');
+        assert.ok(supernovaVolumeForDistanceSq(fade * 16) < 0.06, 'about inaudible at 4x the fade distance');
+        assert.ok(supernovaVolumeForDistanceSq(fade * 100) < SUPERNOVA_MIN_VOLUME, 'far stars fall below the play cutoff');
+        assert.equal(supernovaVolumeForDistanceSq(Number.NaN), 0, 'non-finite distance is silent');
+    } finally {
+        await vite.close();
+    }
+
+    const fs = await import('node:fs');
+    const hero = fs.readFileSync('src/rendering/systems/HeroStarSystem.ts', 'utf8');
+    assert.ok(
+        hero.includes('const volume = supernovaVolumeForDistanceSq(distSq);') &&
+            hero.includes('if (volume >= SUPERNOVA_MIN_VOLUME) audioEngine.playSupernovaSound(volume);'),
+        'supernova flash must play the sound at a distance-scaled volume'
+    );
+    const audio = fs.readFileSync('src/audio/AudioEngine.ts', 'utf8');
+    assert.ok(audio.includes('gain.gain.setValueAtTime(0.4 * volume, now);'), 'AudioEngine must scale the blast gain by volume');
+});
