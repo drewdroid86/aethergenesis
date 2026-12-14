@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-14 — Cap star recycles per frame (Jul–Sep audit: recycle burst) (Claude Code)
+- **Cause:** The supernova pacing governor in `HeroStarSystem.update` holds late-life stars near `t = 1.2` and moves them at the same rate, so several reach `LIFECYCLE_MAX` (1.65) on the same frame and all run `recycleToNewGeneration` (phase rebuilds, planetary-system disposal, worker re-key) at once, causing a frame spike.
+- **Change:** Module-level budget in `HeroStarSystem.ts`: `beginRecycleFrame()` (called once per frame in `Engine.update`) allows `MAX_RECYCLES_PER_FRAME` (2) recycles; a star over budget holds at `LIFECYCLE_MAX` (birth age re-synced) and recycles on a later frame. The budget is unlimited until the first `beginRecycleFrame()`, so standalone star updates are unchanged.
+- **Test:** Added a recycle-budget test in `scripts/e2e/f16_stellar_time.test.ts` (5 stars finishing together recycle 2, 2, then 1 across three frames, each exactly once).
+
 ### 2026-12-14 — Target lock shows current mass (Oct 16 review P2-2) (Claude Code)
 - **Cause:** `src/ui/navigation/TargetLockHUD.tsx` showed `star.mass` (birth mass). After mass loss a red giant or remnant still read its birth mass there, while the labels layer and Inspect panel showed `currentMass`.
 - **Change:** The Mass line now reads `(star.currentMass ?? star.mass)`, matching `SpatialLabelsLayer` and `InspectPanel`.
