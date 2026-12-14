@@ -28,6 +28,12 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 - **Change:** New `supernovaVolumeForDistanceSq(distSq)` in `HeroStarSystem.ts` (1 at the star, 0.5 at the LOD fade distance, falling with distance squared). The flash plays the sound at that volume and skips it below `SUPERNOVA_MIN_VOLUME` (0.05). `AudioEngine.playSupernovaSound(volume = 1)` scales its gain; other callers are unchanged.
 - **Test:** Added `F22-2` in `scripts/e2e/f22_offscreen_light_redgiant_bounds.test.ts` (volume curve plus source checks).
 
+### 2026-12-14 — Physics Benchmarks green on main again (Claude Code)
+- Cause: on a push to main, `benchmark-action/github-action-benchmark` posts a commit comment (`comment-always`, `comment-on-alert`). That needs `contents: write`; the workflow grants `contents: read`, so "Store & Compare Benchmark Results" failed with "Resource not accessible by integration" on every main push since Nov 28. PR runs passed because they comment on the PR (`pull-requests: write`).
+- Change: both comment options are now `github.event_name == 'pull_request'`. Pushes still run the benchmark, write the job summary and, now that the step passes, save the cache that PR runs compare against. No permission widened.
+- Also fixed `2>/dev.null` → `2>/dev/null` in the GLB optimize step of `assets-and-shaders.yml` (no GLBs in the repo today, so no behaviour change yet).
+- Verification: the PR run and the first main push after merge.
+
 ### 2026-11-30 — Gargantua Phase 1: fake-Kerr disk, D-shadow, film default (Claude Code)
 - Source: "Gargantua-Style Black Hole for AetherGenesis" research report (phased plan; Phase 1 recommended ship point). The report did not read the code; Phase 0 audit against `RemnantPhase.ts`, `cinematic.frag.glsl`, `pipeline.ts`:
   - `BH_DISK_INNER = 1.15` is b_c itself (shadow limb, scene units at 21.2 M☉), not 1.15 × shadow radius. The disk mesh is an apparent image whose inner edge is the limb, b_c = √27 r_g; r_g = 0.2213 mesh units. Outer edge 4.8 = 21.7 r_g (≈ 10.8 r_s), outer fade from 18 r_g.
