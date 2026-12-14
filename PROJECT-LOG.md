@@ -28,6 +28,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 - **Change:** The Mass line now reads `(star.currentMass ?? star.mass)`, matching `SpatialLabelsLayer` and `InspectPanel`.
 - **Test:** Added `F27-4` in `scripts/e2e/f27_planetary_nebula_hud_label.test.ts` (source check for the current-mass read).
 
+### 2026-12-14 — Supernova sound scales with distance (Oct 16 review P2-4) (Claude Code)
+- **Cause:** `HeroStarSystem.update` played `audioEngine.playSupernovaSound()` at a fixed 0.4 gain whenever any on-screen star started its supernova flash, however far from the camera.
+- **Change:** New `supernovaVolumeForDistanceSq(distSq)` in `HeroStarSystem.ts` (1 at the star, 0.5 at the LOD fade distance, falling with distance squared). The flash plays the sound at that volume and skips it below `SUPERNOVA_MIN_VOLUME` (0.05). `AudioEngine.playSupernovaSound(volume = 1)` scales its gain; other callers are unchanged.
+- **Test:** Added `F22-2` in `scripts/e2e/f22_offscreen_light_redgiant_bounds.test.ts` (volume curve plus source checks).
+
 ### 2026-12-06 — Age scrub keeps spawned bodies (Codex #272) (Gemini)
 - **Cause:** `wrappedOnScrubEnd` and the selected-star `onKeyDown` handler in `src/utils/hooks/useSimulation.ts` called `invalidateNBodySnapshot()` and `rekeyNBodyForStar(...)`, which posts `RESET_BODIES` built only from `planetarySystem.proceduralOrbits`. Any scrub—even within the main sequence—deleted user-spawned or catalog-added `ADD_BODY` objects and snapped procedural planets back to their initial seed orbits.
 - **Change:** Kept `applyStarLifecycleScrub(...)` in both handlers and replaced the unconditional `invalidateNBodySnapshot()` + `rekeyNBodyForStar(...)` pair with a hook-local `syncWorkerAfterScrub` helper that posts `UPDATE_CENTRAL_MASS` (`currentMass ?? mass`) to preserve live/spawned bodies, and only re-keys via `rekeyNBodyForStar` when a planetless star with an empty worker roster is scrubbed into `MAIN_SEQUENCE` so its procedural planets are still materialized and populated. All other `rekeyNBodyForStar` paths (star select, preset load, recycle, tap select, deselect) remain unchanged.
