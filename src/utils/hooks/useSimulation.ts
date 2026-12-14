@@ -25,6 +25,19 @@ import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 let workerGeneration = 0;
 
 /**
+ * Roster sequence (Codex P2 on #283). Every roster-changing post (INIT,
+ * ADD_BODY, RESET_BODIES) carries a seq; the worker echoes the seq of the
+ * last one it handled on each ROSTER. Until the acked seq catches up with
+ * the posted seq, engine.nbodyRoster is stale (e.g. an ADD_BODY is still in
+ * flight), so a scrub must not treat an empty roster as "no live bodies".
+ */
+let rosterSeqPosted = 0;
+let rosterSeqAcked = 0;
+function nextRosterSeq(): number {
+    return ++rosterSeqPosted;
+}
+
+/**
  * H-N1 fix — shared n-body re-key for every star-selection path.
  * Rebuilds the worker's bodies with velocities computed under the star's
  * CURRENT phase-aware mass (currentMass ?? mass), materializing a
@@ -58,7 +71,7 @@ export function rekeyNBodyForStar(star: HeroStarSystem, renderer: THREE.WebGLRen
             .filter(body => !star.planetarySystem?.isBodyDestroyed(body.id));
         nbodyWorker.postMessage({
             type: 'RESET_BODIES',
-            payload: { bodies, centralMass_solar: centralMass, generation: ++workerGeneration }
+            payload: { bodies, centralMass_solar: centralMass, generation: ++workerGeneration, seq: nextRosterSeq() }
         });
     } else {
         // M4 fix — the target star has no generated planets (e.g. remnant):
@@ -80,7 +93,7 @@ export function clearNBodyWorker(nbodyWorker: Worker, centralMass_solar: number 
     const centralMass = Number.isFinite(centralMass_solar) && centralMass_solar > 0 ? centralMass_solar : 1.0;
     nbodyWorker.postMessage({
         type: 'RESET_BODIES',
-        payload: { bodies: [], centralMass_solar: centralMass, generation: ++workerGeneration }
+        payload: { bodies: [], centralMass_solar: centralMass, generation: ++workerGeneration, seq: nextRosterSeq() }
     });
 }
 
@@ -326,7 +339,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         if (nbodyWorkerRef.current) {
             nbodyWorkerRef.current.postMessage({
                 type: 'ADD_BODY',
-                payload: { body: newBody }
+                payload: { body: newBody, seq: nextRosterSeq() }
             });
         }
 
@@ -375,7 +388,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         });
         nbodyWorkerRef.current.postMessage({
             type: 'ADD_BODY',
-            payload: { body }
+            payload: { body, seq: nextRosterSeq() }
         });
         actionLog.logEvent('SPAWN', {
             actorId: body.id,
@@ -458,7 +471,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 // Sub-circular angular momentum produces a plunging orbit; no invented inward force.
                 body.velocity_au_yr.x *= 0.18;
                 body.velocity_au_yr.y *= 0.18;
-                worker.postMessage({ type: 'ADD_BODY', payload: { body } });
+                worker.postMessage({ type: 'ADD_BODY', payload: { body, seq: nextRosterSeq() } });
                 actionLog.logEvent('SPAWN', { actorId: body.id, masses: [body.mass_solar], positions: [{ ...body.position_au }],
                     cosmicAge: engine.cosmicAge, wallTimestamp: Date.now(), note: 'Black-hole encounter: plunging orbit' });
             }
@@ -628,6 +641,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                             }
                         }
                     } else if (e.data.type === 'ROSTER') {
+                        if (typeof e.data.seq === 'number') rosterSeqAcked = e.data.seq;
                         // Stable-id roster channel (NOT the UPDATE stream):
                         // version-bumped so the engine applies it to the
                         // focused star's system, even a late-created one.
@@ -681,7 +695,8 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                         generation: workerGeneration,
                         centralMass_solar: centralMass,
                         yr_per_s: DYNAMICS_RATE[timeScaleRef.current],
-                        isRunning: !isPausedRef.current
+                        isRunning: !isPausedRef.current,
+                        seq: nextRosterSeq()
                     }
                 });
 
@@ -1048,6 +1063,34 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         onScrubMove(e);
     }, [onScrubMove]);
 
+    const syncWorkerAfterScrub = useCallback((star: HeroStarSystem) => {
+        const worker = nbodyWorkerRef.current;
+        if (!worker) return;
+        const rawMass = star.currentMass ?? star.mass;
+        const mass = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 1.0;
+        const engine = engineRef.current;
+        // An unacked roster post (e.g. an ADD_BODY still in flight) means the
+        // empty roster is stale: treat it as live so the spawn is not wiped.
+        const rosterSettled = rosterSeqAcked === rosterSeqPosted;
+        const hasLiveBodies = !rosterSettled || (engine?.nbodyRoster?.length ?? 0) > 0;
+        if (
+            engine &&
+            !hasLiveBodies &&
+            star.phase === PHASES.MAIN_SEQUENCE &&
+            (!star.planetarySystem || engine.nbodyRoster !== null)
+        ) {
+            invalidateNBodySnapshot();
+            rekeyNBodyForStar(star, engine.renderer, worker);
+            lastSyncedWorkerMassRef.current = mass;
+            return;
+        }
+        worker.postMessage({
+            type: 'UPDATE_CENTRAL_MASS',
+            payload: { centralMass_solar: mass },
+        });
+        lastSyncedWorkerMassRef.current = mass;
+    }, [invalidateNBodySnapshot]);
+
     const wrappedOnScrubEnd = useCallback(() => {
         if (engineRef.current) engineRef.current.isScrubbing = false;
         onScrubEnd();
@@ -1056,14 +1099,9 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             const cosmicAgeVal = engineRef.current.cosmicAge ?? cosmicAgeRef.current ?? 5.0;
             const effG = Math.max(0.01, engineRef.current.physicsConstants?.G ?? physicsRef.current?.G ?? 1.0);
             applyStarLifecycleScrub(star, star.t, cosmicAgeVal, effG);
-            if (nbodyWorkerRef.current) {
-                invalidateNBodySnapshot();
-                rekeyNBodyForStar(star, engineRef.current.renderer, nbodyWorkerRef.current);
-                const rawMass = star.currentMass ?? star.mass;
-                lastSyncedWorkerMassRef.current = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 1.0;
-            }
+            syncWorkerAfterScrub(star);
         }
-    }, [onScrubEnd, selectedStarRef, cosmicAgeRef, invalidateNBodySnapshot]);
+    }, [onScrubEnd, selectedStarRef, cosmicAgeRef, syncWorkerAfterScrub]);
 
     return {
         selectedStar,
@@ -1119,12 +1157,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 const cosmicAgeVal = engineRef.current?.cosmicAge ?? cosmicAgeRef.current ?? 5.0;
                 const effG = Math.max(0.01, engineRef.current?.physicsConstants?.G ?? physicsRef.current?.G ?? 1.0);
                 const { percentage: perc, phaseName } = applyStarLifecycleScrub(star, t, cosmicAgeVal, effG);
-                if (engineRef.current && nbodyWorkerRef.current) {
-                    invalidateNBodySnapshot();
-                    rekeyNBodyForStar(star, engineRef.current.renderer, nbodyWorkerRef.current);
-                    const rawMass = star.currentMass ?? star.mass;
-                    lastSyncedWorkerMassRef.current = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 1.0;
-                }
+                syncWorkerAfterScrub(star);
                 e.currentTarget.setAttribute('aria-valuenow', perc.toString());
                 e.currentTarget.setAttribute('aria-valuetext', `${perc}% of Stellar Lifecycle (${phaseName})`);
             }
