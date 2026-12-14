@@ -48,6 +48,9 @@ function retireDestroyedBodies(): void {
 // deterministic: the counter resets on INIT/RESET_BODIES, so replaying the
 // same message sequence yields the same ids. No Math.random (determinism pass).
 let nextWorkerId = 1;
+// Last roster-mutation seq applied (ADD_BODY / RESET_BODIES), echoed on every
+// ROSTER so the main thread can tell whether its roster view is current.
+let lastSeq = 0;
 const knownIds = new Set<string>();
 
 function claimId(id: string): void {
@@ -99,7 +102,7 @@ export interface RosterEntry {
  */
 function emitRoster(): void {
     const roster: RosterEntry[] = bodies.map((b) => ({ id: b.id, type: b.type, ...(b.catalogId ? { catalogId: b.catalogId } : {}) }));
-    (self as any).postMessage({ type: 'ROSTER', bodies: roster, generation });
+    (self as any).postMessage({ type: 'ROSTER', bodies: roster, generation, seq: lastSeq });
 }
 
 // ─── Worker→main physics events (Phase A) ───────────────────────────────────
@@ -270,6 +273,7 @@ self.onmessage = (e) => {
         retireDestroyedBodies();
         emitBuffer();
     } else if (type === 'ADD_BODY') {
+        lastSeq = payload.seq ?? lastSeq;
         // PH2 fix: reject malformed bodies instead of letting them poison the
         // integration (a single NaN field used to freeze the loop forever).
         if (isValidBody(payload.body)) {
@@ -281,6 +285,8 @@ self.onmessage = (e) => {
             emitBuffer();
         } else {
             console.warn('[nbody] ADD_BODY rejected: malformed body payload', payload.body);
+            // Still ack the seq, or a rejected body would block re-keying forever.
+            emitRoster();
         }
     } else if (type === 'SET_RUNNING') {
         const nextRunning = payload.isRunning !== undefined ? payload.isRunning : payload.running;
@@ -325,6 +331,7 @@ self.onmessage = (e) => {
         }
     } else if (type === 'RESET_BODIES') {
         generation = payload.generation ?? generation;
+        lastSeq = payload.seq ?? lastSeq;
         blastRadius_au = captureRadius_au = 0;
         const inboundReset = Array.isArray(payload.bodies) ? payload.bodies : [];
         const rejectedReset = inboundReset.filter((b: any) => !isValidBody(b)).length;

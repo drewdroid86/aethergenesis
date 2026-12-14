@@ -23,6 +23,20 @@ import { useStarSelection } from './useStarSelection';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
 let workerGeneration = 0;
+// Roster mutation sequence: every ADD_BODY / RESET_BODIES carries a monotonic
+// seq; the worker echoes the last one it applied on each ROSTER. When
+// acked < posted, engine.nbodyRoster is stale (a mutation is in flight), so
+// syncWorkerAfterScrub must not re-key from it.
+let rosterSeqPosted = 0;
+let rosterSeqAcked = 0;
+
+function postRosterMutation(
+    worker: Worker,
+    msg: { type: 'ADD_BODY' | 'RESET_BODIES'; payload: Record<string, unknown> }
+): void {
+    msg.payload.seq = ++rosterSeqPosted;
+    worker.postMessage(msg);
+}
 
 /**
  * H-N1 fix — shared n-body re-key for every star-selection path.
@@ -56,7 +70,7 @@ export function rekeyNBodyForStar(star: HeroStarSystem, renderer: THREE.WebGLRen
     if (orbits && orbits.length > 0) {
         const bodies: OrbitalBody[] = buildWorkerBodiesFromOrbits(orbits, centralMass)
             .filter(body => !star.planetarySystem?.isBodyDestroyed(body.id));
-        nbodyWorker.postMessage({
+        postRosterMutation(nbodyWorker, {
             type: 'RESET_BODIES',
             payload: { bodies, centralMass_solar: centralMass, generation: ++workerGeneration }
         });
@@ -78,7 +92,7 @@ export function rekeyNBodyForStar(star: HeroStarSystem, renderer: THREE.WebGLRen
  */
 export function clearNBodyWorker(nbodyWorker: Worker, centralMass_solar: number = 1.0): void {
     const centralMass = Number.isFinite(centralMass_solar) && centralMass_solar > 0 ? centralMass_solar : 1.0;
-    nbodyWorker.postMessage({
+    postRosterMutation(nbodyWorker, {
         type: 'RESET_BODIES',
         payload: { bodies: [], centralMass_solar: centralMass, generation: ++workerGeneration }
     });
@@ -324,7 +338,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             || !Object.values(newBody.position_au).every(Number.isFinite) || !Object.values(newBody.velocity_au_yr).every(Number.isFinite)) return;
 
         if (nbodyWorkerRef.current) {
-            nbodyWorkerRef.current.postMessage({
+            postRosterMutation(nbodyWorkerRef.current, {
                 type: 'ADD_BODY',
                 payload: { body: newBody }
             });
@@ -373,7 +387,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             mass_solar: opts?.mass_solar,
             radius_km: opts?.radius_km,
         });
-        nbodyWorkerRef.current.postMessage({
+        postRosterMutation(nbodyWorkerRef.current, {
             type: 'ADD_BODY',
             payload: { body }
         });
@@ -458,7 +472,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 // Sub-circular angular momentum produces a plunging orbit; no invented inward force.
                 body.velocity_au_yr.x *= 0.18;
                 body.velocity_au_yr.y *= 0.18;
-                worker.postMessage({ type: 'ADD_BODY', payload: { body } });
+                postRosterMutation(worker, { type: 'ADD_BODY', payload: { body } });
                 actionLog.logEvent('SPAWN', { actorId: body.id, masses: [body.mass_solar], positions: [{ ...body.position_au }],
                     cosmicAge: engine.cosmicAge, wallTimestamp: Date.now(), note: 'Black-hole encounter: plunging orbit' });
             }
@@ -628,6 +642,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                             }
                         }
                     } else if (e.data.type === 'ROSTER') {
+                        rosterSeqAcked = Math.max(rosterSeqAcked, e.data.seq ?? 0);
                         // Stable-id roster channel (NOT the UPDATE stream):
                         // version-bumped so the engine applies it to the
                         // focused star's system, even a late-created one.
@@ -1055,8 +1070,10 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         const mass = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 1.0;
         const engine = engineRef.current;
         const hasLiveBodies = (engine?.nbodyRoster?.length ?? 0) > 0;
+        const rosterCurrent = rosterSeqAcked >= rosterSeqPosted;
         if (
             engine &&
+            rosterCurrent &&
             !hasLiveBodies &&
             star.phase === PHASES.MAIN_SEQUENCE &&
             (!star.planetarySystem || engine.nbodyRoster !== null)

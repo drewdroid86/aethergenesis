@@ -82,6 +82,11 @@ test('F30-3: useSimulation onKeyDown and wrappedOnScrubEnd preserve live bodies 
             helperBlock.includes('rekeyNBodyForStar(star, engine.renderer, worker)'),
         'syncWorkerAfterScrub must gate rekeyNBodyForStar on an empty roster scrubbing into MAIN_SEQUENCE'
     );
+    assert.ok(
+        helperBlock.includes('const rosterCurrent = rosterSeqAcked >= rosterSeqPosted;') &&
+            helperBlock.includes('rosterCurrent &&'),
+        'syncWorkerAfterScrub must not re-key from a stale roster (acked seq must catch up to posted seq)'
+    );
 
     const scrubEndEnd = src.indexOf('return {', scrubEndIdx);
     const scrubEndBlock = src.slice(scrubEndIdx, scrubEndEnd !== -1 ? scrubEndEnd : scrubEndIdx + 800);
@@ -191,4 +196,56 @@ test('F30-4: UPDATE_CENTRAL_MASS preserves procedural and spawned bodies without
     const distSpawnFromSeed = Math.hypot(afterBuf[7] - seedSpawned.x, afterBuf[8] - seedSpawned.y, afterBuf[9] - seedSpawned.z);
     assert.ok(distProcFromSeed > 0.2, `procedural planet must not snap back to seed (dist=${distProcFromSeed})`);
     assert.ok(distSpawnFromSeed > 0.2, `spawned body must not snap back to seed (dist=${distSpawnFromSeed})`);
+});
+
+test('F30-5: worker echoes roster-mutation seq on ROSTER, including for a rejected ADD_BODY', async () => {
+    const posted: any[] = [];
+    const g = globalThis as any;
+    if (!g.self) g.self = { onmessage: null as any, postMessage: () => {} };
+    g.self.postMessage = (msg: any) => { posted.push(msg); };
+    await import('../../src/simulation/nbodyWorker.ts');
+    const dispatch = (type: string, payload: any) => {
+        g.self.onmessage({ data: { type, payload } });
+    };
+
+    dispatch('INIT', { bodies: [], centralMass_solar: 1.0, dt_yr: 0.05, isRunning: false, generation: 50 });
+
+    posted.length = 0;
+    dispatch('ADD_BODY', {
+        seq: 1,
+        body: {
+            id: 'f30_5_valid',
+            type: 'planet',
+            mass_solar: 3e-6,
+            radius_km: 6371,
+            position_au: { x: 1, y: 0, z: 0 },
+            velocity_au_yr: { x: 0, y: 2 * Math.PI, z: 0 },
+        },
+    });
+    const okRosters = posted.filter(m => m.type === 'ROSTER');
+    assert.strictEqual(okRosters.length, 1, 'valid ADD_BODY must emit ROSTER');
+    assert.strictEqual(okRosters[0].seq, 1, 'ROSTER must echo the ADD_BODY seq');
+
+    posted.length = 0;
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        dispatch('ADD_BODY', {
+            seq: 2,
+            body: {
+                id: 'f30_5_bad',
+                type: 'planet',
+                mass_solar: NaN,
+                radius_km: 6371,
+                position_au: { x: 1, y: 0, z: 0 },
+                velocity_au_yr: { x: 0, y: 1, z: 0 },
+            },
+        });
+    } finally {
+        console.warn = warn;
+    }
+    const badRosters = posted.filter(m => m.type === 'ROSTER');
+    assert.strictEqual(badRosters.length, 1, 'rejected ADD_BODY must still emit ROSTER so the seq is acked');
+    assert.strictEqual(badRosters[0].seq, 2, 'ROSTER after a rejected ADD_BODY must carry its seq');
+    assert.ok(!badRosters[0].bodies.some((b: any) => b.id === 'f30_5_bad'), 'rejected body must not join the roster');
 });
