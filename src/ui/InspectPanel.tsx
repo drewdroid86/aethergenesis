@@ -33,6 +33,8 @@ interface InspectPanelProps {
         timelineFill: React.RefObject<HTMLDivElement | null>;
         stellarSlider: React.RefObject<HTMLDivElement | null>;
     };
+    phoneHidden?: boolean;
+    onPhoneSwitch?: () => void;
 }
 
 export const InspectPanel: React.FC<InspectPanelProps> = ({
@@ -45,7 +47,9 @@ export const InspectPanel: React.FC<InspectPanelProps> = ({
     onScrubMove,
     onScrubEnd,
     onKeyDown,
-    uiRefs
+    uiRefs,
+    phoneHidden = false,
+    onPhoneSwitch
 }) => {
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [geminiData, setGeminiData] = useState<GeminiAnalysisResult | null>(null);
@@ -257,14 +261,24 @@ Civilization: ${geminiData.civilization}`;
             transition={{ duration: 0.4, ease: "easeOut" }}
             role="region"
             aria-label="Stellar Telemetry Panel"
-            className="absolute min-[481px]:right-8 min-[481px]:top-1/2 min-[481px]:-translate-y-1/2 w-[min(320px,85vw)] max-h-[calc(100dvh-4rem)] max-[480px]:left-4 max-[480px]:right-4 max-[480px]:w-[calc(100vw-2rem)] max-[480px]:top-[calc(40vh_+_0.5rem)] max-[480px]:max-h-[21vh] max-[480px]:p-4 overflow-y-auto custom-scrollbar bg-[rgba(14,14,28,0.7)] backdrop-blur-xl border border-[rgba(126,184,255,0.3)] rounded-2xl p-6 z-30 shadow-[0_0_30px_rgba(0,0,0,0.5)] pointer-events-auto"
+            className={`absolute min-[481px]:right-8 min-[481px]:top-1/2 min-[481px]:-translate-y-1/2 w-[min(320px,85vw)] max-h-[calc(100dvh-4rem)] max-[480px]:left-4 max-[480px]:right-4 max-[480px]:w-[calc(100vw-2rem)] max-[480px]:top-[calc(40vh_+_0.5rem)] max-[480px]:max-h-[21vh] max-[480px]:p-4 overflow-y-auto custom-scrollbar bg-[rgba(14,14,28,0.7)] backdrop-blur-xl border border-[rgba(126,184,255,0.3)] rounded-2xl p-6 z-30 shadow-[0_0_30px_rgba(0,0,0,0.5)] pointer-events-auto${phoneHidden ? ' max-[480px]:hidden' : ''}`}
         >
-            <div className="flex items-center justify-between mb-6 pb-4 border-b border-[rgba(126,184,255,0.1)] group/header">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-6 pb-4 border-b border-[rgba(126,184,255,0.1)] group/header">
                 <div className="flex items-center gap-3">
                     <Scan size={20} className={`text-[#C084FC] ${isAnalyzing ? 'animate-pulse' : ''}`} />
                     <h2 className="text-sm font-bold tracking-widest uppercase text-white">Stellar Telemetry</h2>
                 </div>
                 <div className="flex items-center gap-2">
+                    {onPhoneSwitch && (
+                        <button
+                            type="button"
+                            onClick={onPhoneSwitch}
+                            className="min-[481px]:hidden min-h-[44px] min-w-[44px] px-2.5 inline-flex items-center justify-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 text-[11px] font-mono uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/25 hover:text-white transition-colors focus-visible:ring-2 focus-visible:ring-[#C084FC] outline-none"
+                            aria-label="Astrobiology"
+                        >
+                            Astrobiology
+                        </button>
+                    )}
                     <button
                         onClick={copyTelemetry}
                         className="text-[#7EB8FF]/70 hover:text-white transition-colors focus-visible:ring-2 focus-visible:ring-[#C084FC] outline-none rounded p-1 relative group/copy"
