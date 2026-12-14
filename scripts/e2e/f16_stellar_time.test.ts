@@ -80,9 +80,15 @@ test('recycle budget: stars that finish together recycle at most MAX_RECYCLES_PE
             star.onRecycle = (s: unknown) => { recycled.push(s); };
             return star;
         });
+        // Only stars that have not recycled yet are stepped. A recycled star is
+        // reborn with a freshly sampled (random) mass; with delta = 1 a short-lived
+        // newborn can reach LIFECYCLE_MAX again within two frames and recycle a
+        // second time, which made this test fail ~1 run in 4.
         const frame = () => {
             beginRecycleFrame();
-            for (const star of stars) star.update(1, 0, camera, physics, undefined, undefined, offscreen);
+            for (const star of stars) {
+                if (!recycled.includes(star)) star.update(1, 0, camera, physics, undefined, undefined, offscreen);
+            }
         };
 
         frame();
