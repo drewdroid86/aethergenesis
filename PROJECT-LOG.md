@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-14 — Target lock shows current mass (Oct 16 review P2-2) (Claude Code)
+- **Cause:** `src/ui/navigation/TargetLockHUD.tsx` showed `star.mass` (birth mass). After mass loss a red giant or remnant still read its birth mass there, while the labels layer and Inspect panel showed `currentMass`.
+- **Change:** The Mass line now reads `(star.currentMass ?? star.mass)`, matching `SpatialLabelsLayer` and `InspectPanel`.
+- **Test:** Added `F27-4` in `scripts/e2e/f27_planetary_nebula_hud_label.test.ts` (source check for the current-mass read).
+
 ### 2026-11-30 — Gargantua Phase 1: fake-Kerr disk, D-shadow, film default (Claude Code)
 - Source: "Gargantua-Style Black Hole for AetherGenesis" research report (phased plan; Phase 1 recommended ship point). The report did not read the code; Phase 0 audit against `RemnantPhase.ts`, `cinematic.frag.glsl`, `pipeline.ts`:
   - `BH_DISK_INNER = 1.15` is b_c itself (shadow limb, scene units at 21.2 M☉), not 1.15 × shadow radius. The disk mesh is an apparent image whose inner edge is the limb, b_c = √27 r_g; r_g = 0.2213 mesh units. Outer edge 4.8 = 21.7 r_g (≈ 10.8 r_s), outer fade from 18 r_g.
