@@ -59,3 +59,49 @@ test('remote age changes persist through paused frames at different gravity valu
         await vite.close();
     }
 });
+
+test('recycle budget: stars that finish together recycle at most MAX_RECYCLES_PER_FRAME per frame', async () => {
+    const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+    try {
+        const [{ HeroStarSystem, beginRecycleFrame, MAX_RECYCLES_PER_FRAME }, { DEFAULT_CONSTANTS }, { STELLAR_CONSTANTS }] = await Promise.all([
+            vite.ssrLoadModule('/src/rendering/systems/HeroStarSystem.ts'),
+            vite.ssrLoadModule('/src/types/physics.ts'),
+            vite.ssrLoadModule('/src/core/constants.ts'),
+        ]);
+        assert.equal(MAX_RECYCLES_PER_FRAME, 2);
+        const physics = { ...DEFAULT_CONSTANTS, G: 1 };
+        const offscreen = { intersectsSphere: () => false };
+        const camera = new THREE.Vector3(0, 0, 100);
+        const recycled: unknown[] = [];
+        const stars = Array.from({ length: 5 }, () => {
+            const star = new HeroStarSystem(5, physics);
+            // Sub-black-hole remnant one frame from LIFECYCLE_MAX (no cosmicAge: t += delta*200/lifespan).
+            Object.assign(star, { mass: 1, lifespanReal: 10000, t: STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX - 0.001 });
+            star.onRecycle = (s: unknown) => { recycled.push(s); };
+            return star;
+        });
+        const frame = () => {
+            beginRecycleFrame();
+            for (const star of stars) star.update(1, 0, camera, physics, undefined, undefined, offscreen);
+        };
+
+        frame();
+        assert.equal(recycled.length, 2, 'first frame recycles only the budget');
+        const held = stars.filter(s => !recycled.includes(s));
+        for (const s of held) {
+            assert.equal(s.t, STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX, 'stars over budget hold at LIFECYCLE_MAX');
+        }
+
+        frame();
+        assert.equal(recycled.length, 4, 'second frame recycles the next two');
+        frame();
+        assert.equal(recycled.length, 5, 'third frame recycles the last one');
+        assert.equal(new Set(recycled).size, 5, 'every star recycles exactly once');
+    } finally {
+        await vite.close();
+    }
+
+    const fs = await import('node:fs');
+    const engineSrc = fs.readFileSync('src/core/engine.ts', 'utf8');
+    assert.ok(engineSrc.includes('beginRecycleFrame();'), 'Engine.update must reset the recycle budget every frame');
+});
