@@ -75,7 +75,7 @@ export const TargetLockHUD: React.FC<TargetLockHUDProps> = ({
                 <div className="grid grid-cols-2 gap-2 text-[9px] pt-1 text-[#7EB8FF]/80">
                     <div>Range: <strong className="text-white">{formattedDistance}</strong></div>
                     <div>Bearing: <strong className="text-white">{bearingDeg}°</strong></div>
-                    <div>Mass: <strong className="text-white">{star.mass.toFixed(2)} M☉</strong></div>
+                    <div>Mass: <strong className="text-white">{(star.currentMass ?? star.mass).toFixed(2)} M☉</strong></div>
                     <div>Temp: <strong className="text-white">{Math.round(star.currentTemp).toLocaleString()} K</strong></div>
                 </div>
             </div>

@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-14 — Target lock shows current mass (Oct 16 review P2-2) (Claude Code)
+- **Cause:** `src/ui/navigation/TargetLockHUD.tsx` showed `star.mass` (birth mass). After mass loss a red giant or remnant still read its birth mass there, while the labels layer and Inspect panel showed `currentMass`.
+- **Change:** The Mass line now reads `(star.currentMass ?? star.mass)`, matching `SpatialLabelsLayer` and `InspectPanel`.
+- **Test:** Added `F27-4` in `scripts/e2e/f27_planetary_nebula_hud_label.test.ts` (source check for the current-mass read).
+
 ### 2026-12-06 — Age scrub keeps spawned bodies (Codex #272) (Gemini)
 - **Cause:** `wrappedOnScrubEnd` and the selected-star `onKeyDown` handler in `src/utils/hooks/useSimulation.ts` called `invalidateNBodySnapshot()` and `rekeyNBodyForStar(...)`, which posts `RESET_BODIES` built only from `planetarySystem.proceduralOrbits`. Any scrub—even within the main sequence—deleted user-spawned or catalog-added `ADD_BODY` objects and snapped procedural planets back to their initial seed orbits.
 - **Change:** Kept `applyStarLifecycleScrub(...)` in both handlers and replaced the unconditional `invalidateNBodySnapshot()` + `rekeyNBodyForStar(...)` pair with a hook-local `syncWorkerAfterScrub` helper that posts `UPDATE_CENTRAL_MASS` (`currentMass ?? mass`) to preserve live/spawned bodies, and only re-keys via `rekeyNBodyForStar` when a planetless star with an empty worker roster is scrubbed into `MAIN_SEQUENCE` so its procedural planets are still materialized and populated. All other `rekeyNBodyForStar` paths (star select, preset load, recycle, tap select, deselect) remain unchanged.
