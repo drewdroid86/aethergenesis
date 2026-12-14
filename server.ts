@@ -4,7 +4,7 @@ import { GoogleGenAI } from '@google/genai';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { LRUCache } from 'lru-cache';
-import { isOriginAllowed } from './src/utils/security';
+import { buildAllowedOrigins, isOriginAllowed } from './src/utils/security';
 
 dotenv.config();
 
@@ -25,25 +25,23 @@ app.set(
 // Security: Limit payload size to mitigate DoS risks
 app.use(express.json({ limit: '10kb' }));
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:5173').split(',').map(o => o.trim());
-if (process.env.APP_URL && !allowedOrigins.includes(process.env.APP_URL)) {
-  allowedOrigins.push(process.env.APP_URL);
-}
+const allowedOrigins = buildAllowedOrigins(process.env);
 
 const scriptSrc = process.env.NODE_ENV === 'production' ? "'self'" : "'self' 'unsafe-eval'";
 const wsPort = process.env.SIM_PORT || String(port);
-const wsOrigins = allowedOrigins.map(o => {
+const wsOriginSet = new Set<string>();
+for (const o of allowedOrigins) {
   try {
     const url = new URL(o);
     const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     // Map both the base origin and the simulation port specifically
-    const baseWs = `${wsProtocol}//${url.hostname}${url.port ? `:${url.port}` : ''}`;
-    const simWs = `${wsProtocol}//${url.hostname}:${wsPort}`;
-    return `${baseWs} ${simWs}`;
+    wsOriginSet.add(`${wsProtocol}//${url.hostname}${url.port ? `:${url.port}` : ''}`);
+    wsOriginSet.add(`${wsProtocol}//${url.hostname}:${wsPort}`);
   } catch {
-    return '';
+    // Ignore invalid entries
   }
-}).filter(Boolean).join(' ');
+}
+const wsOrigins = Array.from(wsOriginSet).join(' ');
 const connectSrc = `'self' ${wsOrigins}`;
 const cspHeader = `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; connect-src ${connectSrc}; img-src 'self' data: https:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;`;
 

@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-14 — Fix production WebSocket origin rejection & cap client retries (Live Audit P1) (Gemini)
+- **Cause:** On `https://aethergenesis.onrender.com`, `APP_URL` was unset in the Render dashboard and `server.ts` did not read Render's built-in `RENDER_EXTERNAL_URL`, so `allowedOrigins` contained only localhost defaults and `SimStateSocket.ts` rejected every upgrade with `403 Forbidden: Unauthorized origin`. On the client, `useWebSocket.ts` backed off from 3s to 60s and retried indefinitely forever.
+- **Change:** Added `normalizeOrigin()` and `buildAllowedOrigins()` in `src/utils/security.ts` (including `RENDER_EXTERNAL_URL` alongside `APP_URL` and `ALLOWED_ORIGINS`, normalized via `new URL(...).origin`) and wired `server.ts` to use it (deduplicating CSP `connect-src` entries). Updated `src/utils/hooks/useWebSocket.ts` to back off exponentially from 1s (1s, 2s, 4s, 8s… capped at 60s), stop after 5 consecutive failures, and log `WS unavailable — running offline` once.
+- **Test:** Added `F29-5` (Render origin normalization + production allow/reject) and `F29-6` (1s exponential backoff, 60s cap, 5-failure offline cutoff) in `scripts/e2e/f29_websocket_optional_token.test.ts`. Verified live `npm run dev:full` WS handshake and full `typecheck`/`lint`/`build`/`test` suite.
+
 ### 2026-12-14 — Cap star recycles per frame (Jul–Sep audit: recycle burst) (Claude Code)
 - **Cause:** The supernova pacing governor in `HeroStarSystem.update` holds late-life stars near `t = 1.2` and moves them at the same rate, so several reach `LIFECYCLE_MAX` (1.65) on the same frame and all run `recycleToNewGeneration` (phase rebuilds, planetary-system disposal, worker re-key) at once, causing a frame spike.
 - **Change:** Module-level budget in `HeroStarSystem.ts`: `beginRecycleFrame()` (called once per frame in `Engine.update`) allows `MAX_RECYCLES_PER_FRAME` (2) recycles; a star over budget holds at `LIFECYCLE_MAX` (birth age re-synced) and recycles on a later frame. The budget is unlimited until the first `beginRecycleFrame()`, so standalone star updates are unchanged.
