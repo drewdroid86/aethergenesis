@@ -48,7 +48,7 @@ jobs:
       - name: Optimize glTF/GLB Assets
         run: |
           mkdir -p public/assets
-          if [ -d "public/assets" ] && [ "$(ls -A public/assets/*.glb 2>/dev.null)" ]; then
+          if [ -d "public/assets" ] && [ "$(ls -A public/assets/*.glb 2>/dev/null)" ]; then
             for file in public/assets/*.glb; do
               if [ -f "$file" ]; then
                 echo "Optimizing $file..."

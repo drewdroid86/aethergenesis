@@ -99,18 +99,24 @@ export class CosmicAudioEngine {
         return this.isMuted;
     }
 
-    public playSupernovaSound(): void {
+    /**
+     * @param volume 0..1 loudness scale; callers attenuate by camera distance
+     *   so a far-off supernova is quiet and the one you are watching is loud.
+     */
+    public playSupernovaSound(volume: number = 1): void {
         if (!this.ctx || this.isMuted) return;
+        const v = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
+        if (v <= 0) return;
         if (this.ctx.state === 'suspended') {
             this.ctx.resume().then(() => {
-                this.playSupernovaSoundInternal();
+                this.playSupernovaSoundInternal(v);
             }).catch(() => {});
             return;
         }
-        this.playSupernovaSoundInternal();
+        this.playSupernovaSoundInternal(v);
     }
 
-    private playSupernovaSoundInternal(): void {
+    private playSupernovaSoundInternal(volume: number = 1): void {
         if (!this.ctx || this.isMuted || this.ctx.state !== 'running') return;
         try {
             const now = this.ctx.currentTime;
@@ -122,7 +128,7 @@ export class CosmicAudioEngine {
             osc.frequency.setValueAtTime(120, now);
             osc.frequency.exponentialRampToValueAtTime(30, now + 1.5);
 
-            gain.gain.setValueAtTime(0.4, now);
+            gain.gain.setValueAtTime(0.4 * volume, now);
             gain.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
 
             osc.connect(gain);

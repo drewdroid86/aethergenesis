@@ -16,6 +16,7 @@ import { useViewportHeight } from '../utils/hooks/useViewportHeight';
 export function AetherGenesis() {
   const mountRef = useRef<HTMLDivElement>(null);
   const [showNavDeck, setShowNavDeck] = useState(true);
+  const [phonePanel, setPhonePanel] = useState<'telemetry' | 'astro'>('telemetry');
   // Clear-screen mode: single boolean owning ONLY HUD visibility. Panels
   // stay mounted and keep their own collapse/open state, so hiding never
   // resets per-panel state. Persisted under `aethergenesis.hudVisible`.
@@ -88,6 +89,12 @@ export function AetherGenesis() {
     astrobiologyData,
     engineRef
   } = useSimulation(mountRef);
+
+  useEffect(() => {
+    setPhonePanel('telemetry');
+  }, [selectedStar]);
+
+  const hasAstrobiology = astrobiologyData.length > 0;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -263,17 +270,21 @@ export function AetherGenesis() {
               onScrubEnd={onScrubEnd}
               onKeyDown={(e) => onKeyDown(e, false)}
               uiRefs={uiRefs}
+              phoneHidden={hasAstrobiology && phonePanel === 'astro'}
+              onPhoneSwitch={hasAstrobiology ? () => setPhonePanel('astro') : undefined}
           />
         )}
       </AnimatePresence>
 
       <AnimatePresence>
-        {selectedStar && astrobiologyData.length > 0 && (
+        {selectedStar && hasAstrobiology && (
             <AstrobiologyPanel
                 data={astrobiologyData}
                 selectedStar={selectedStar}
                 onClose={() => setSelectedStar(null)}
                 constantsOpen={isConstantsOpen}
+                phoneHidden={phonePanel !== 'astro'}
+                onPhoneSwitch={() => setPhonePanel('telemetry')}
             />
         )}
       </AnimatePresence>

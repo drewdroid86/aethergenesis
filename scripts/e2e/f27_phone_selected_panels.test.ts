@@ -80,3 +80,86 @@ test('F27-3: AstrobiologyPanel clears the 40vh phone top cluster even when Const
     'AstrobiologyPanel must preserve existing f7 contracts'
   );
 });
+
+test('F27-4: Both selected-star panel roots support max-[480px]:hidden via phoneHidden', () => {
+  const inspect = src('src/ui/InspectPanel.tsx');
+  const inspectRegionIdx = inspect.indexOf('aria-label="Stellar Telemetry Panel"');
+  const inspectRoot = inspect.slice(inspectRegionIdx, inspectRegionIdx + 650);
+  assert.ok(inspect.includes('phoneHidden?: boolean'), 'InspectPanel must expose optional phoneHidden prop');
+  assert.ok(
+    inspectRoot.includes("phoneHidden ? ' max-[480px]:hidden' : ''"),
+    'InspectPanel root must append max-[480px]:hidden when phoneHidden is true'
+  );
+
+  const astro = src('src/ui/AstrobiologyPanel.tsx');
+  const astroRegionIdx = astro.indexOf('aria-label="Astrobiology Report"');
+  const astroRoot = astro.slice(astroRegionIdx, astroRegionIdx + 550);
+  assert.ok(astro.includes('phoneHidden?: boolean'), 'AstrobiologyPanel must expose optional phoneHidden prop');
+  assert.ok(
+    astroRoot.includes("phoneHidden ? ' max-[480px]:hidden' : ''"),
+    'AstrobiologyPanel root must append max-[480px]:hidden when phoneHidden is true'
+  );
+});
+
+test('F27-5: Both panel headers carry a phone-only (>=44px) switch button', () => {
+  const inspect = src('src/ui/InspectPanel.tsx');
+  const inspectHeaderIdx = inspect.indexOf('Stellar Telemetry</h2>');
+  const inspectHeader = inspect.slice(inspectHeaderIdx, inspectHeaderIdx + 900);
+  assert.ok(inspect.includes('onPhoneSwitch?: () => void'), 'InspectPanel must expose optional onPhoneSwitch prop');
+  assert.ok(
+    inspectHeader.includes('{onPhoneSwitch && (') &&
+      inspectHeader.includes('min-[481px]:hidden') &&
+      inspectHeader.includes('min-h-[44px]') &&
+      inspectHeader.includes('min-w-[44px]') &&
+      inspectHeader.includes('Astrobiology'),
+    'InspectPanel header must render a phone-only >=44px Astrobiology switch button when onPhoneSwitch is set'
+  );
+
+  const astro = src('src/ui/AstrobiologyPanel.tsx');
+  const astroHeaderIdx = astro.indexOf('Astrobiology</h2>');
+  const astroHeader = astro.slice(astroHeaderIdx, astroHeaderIdx + 900);
+  assert.ok(astro.includes('onPhoneSwitch?: () => void'), 'AstrobiologyPanel must expose optional onPhoneSwitch prop');
+  assert.ok(
+    astroHeader.includes('{onPhoneSwitch && (') &&
+      astroHeader.includes('min-[481px]:hidden') &&
+      astroHeader.includes('min-h-[44px]') &&
+      astroHeader.includes('min-w-[44px]') &&
+      astroHeader.includes('Telemetry'),
+    'AstrobiologyPanel header must render a phone-only >=44px Telemetry switch button when onPhoneSwitch is set'
+  );
+});
+
+test('F27-6: AetherGenesis drives complementary phoneHidden and gated onPhoneSwitch from one phonePanel state', () => {
+  const genesis = src('src/components/AetherGenesis.tsx');
+  assert.ok(
+    genesis.includes("useState<'telemetry' | 'astro'>('telemetry')"),
+    'AetherGenesis must hold phonePanel state defaulting to telemetry'
+  );
+  assert.ok(
+    /setPhonePanel\('telemetry'\);[\s\S]{0,60}\[selectedStar\]/.test(genesis),
+    'AetherGenesis must reset phonePanel to telemetry whenever selectedStar changes'
+  );
+
+  const inspectIdx = genesis.indexOf('<InspectPanel');
+  const astroIdx = genesis.indexOf('<AstrobiologyPanel');
+  assert.ok(inspectIdx !== -1 && astroIdx !== -1, 'Both panels must be mounted in AetherGenesis');
+  const inspectJsx = genesis.slice(inspectIdx, astroIdx);
+  const astroJsx = genesis.slice(astroIdx, astroIdx + 500);
+
+  assert.ok(
+    inspectJsx.includes("phoneHidden={hasAstrobiology && phonePanel === 'astro'}"),
+    'InspectPanel must hide on phone only when astrobiology is mounted and active'
+  );
+  assert.ok(
+    inspectJsx.includes("onPhoneSwitch={hasAstrobiology ? () => setPhonePanel('astro') : undefined}"),
+    'InspectPanel must receive onPhoneSwitch only when astrobiologyData.length > 0'
+  );
+  assert.ok(
+    astroJsx.includes("phoneHidden={phonePanel !== 'astro'}"),
+    'AstrobiologyPanel must receive the complementary phoneHidden condition'
+  );
+  assert.ok(
+    astroJsx.includes("onPhoneSwitch={() => setPhonePanel('telemetry')}"),
+    'AstrobiologyPanel must switch back to telemetry on phone'
+  );
+});

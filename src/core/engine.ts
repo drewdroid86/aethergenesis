@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HeroStarSystem } from '../rendering/systems/HeroStarSystem';
+import { HeroStarSystem, beginRecycleFrame } from '../rendering/systems/HeroStarSystem';
 import { PhysicsConstants, DEFAULT_CONSTANTS } from '../types/physics';
 import { CometSystem } from '../rendering/systems/CometSystem';
 import { DysonSwarmSystem } from '../rendering/systems/DysonSwarmSystem';
@@ -474,6 +474,9 @@ export class Engine {
         const MAX_WORLD_RADIUS_SQ = MAX_WORLD_RADIUS * MAX_WORLD_RADIUS;
         const MAX_SPEED = 2.0;
         const MAX_SPEED_SQ = MAX_SPEED * MAX_SPEED;
+
+        // Cap generational recycles per frame (see beginRecycleFrame).
+        beginRecycleFrame();
 
         for (let i = 0; i < activeCount; i++) {
             const star = this.heroStars[i];

@@ -23,6 +23,34 @@ import { RemnantPhase, blackHoleFocusOffsetFromDisk } from '../../simulation/pha
 import { GEOMETRIES } from '../../simulation/phases/geometries';
 import { PlanetarySystem, PlanetarySystemQueue } from './PlanetarySystem';
 import { audioEngine } from '../../audio/AudioEngine';
+/**
+ * Generational recycle budget (Jul-Sep audit: recycle burst). The pacing
+ * governor holds late-life stars together near t = 1.2 and moves them at the
+ * same rate, so many reach LIFECYCLE_MAX on the same frame and all run
+ * recycleToNewGeneration (new PlanetarySystem, worker re-key) at once. The
+ * Engine calls beginRecycleFrame() once per frame; stars past the budget hold
+ * at LIFECYCLE_MAX and recycle on a later frame. Unlimited until the first
+ * beginRecycleFrame() call, so standalone star updates behave as before.
+ */
+export const MAX_RECYCLES_PER_FRAME = 2;
+let recycleBudgetThisFrame = Number.POSITIVE_INFINITY;
+export function beginRecycleFrame(budget: number = MAX_RECYCLES_PER_FRAME): void {
+    recycleBudgetThisFrame = budget;
+}
+
+/** Below this loudness a supernova flash plays no sound (far-away stars). */
+export const SUPERNOVA_MIN_VOLUME = 0.05;
+
+/**
+ * Supernova loudness 0..1 from squared camera distance: 1 up close, 0.5 at the
+ * LOD fade distance (STELLAR_CONSTANTS.TRANSITIONS.FADE_THRESHOLD), then
+ * falling off with distance squared.
+ */
+export function supernovaVolumeForDistanceSq(distSq: number): number {
+    if (!Number.isFinite(distSq) || distSq < 0) return 0;
+    return 1 / (1 + distSq / STELLAR_CONSTANTS.TRANSITIONS.FADE_THRESHOLD);
+}
+
 // BOLT: Module-level helper to avoid closure overhead
 const stepOp = (current: number, target: number, speed: number) => {
     if (current < target) return Math.min(target, current + speed);
@@ -720,12 +748,15 @@ export class HeroStarSystem extends THREE.Group {
         // Black holes (M >= MASS_THRESHOLD_BLACK_HOLE) do not evaporate on cosmic timescales —
         // they persist in the REMNANT phase rather than recycling into low-mass nebulae.
         if (overrideT === undefined && this.t >= STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX) {
-            if (this.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE) {
+            if (this.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE || recycleBudgetThisFrame <= 0) {
+                // Black holes persist; other stars past this frame's recycle
+                // budget hold at the end of their remnant phase for a frame.
                 this.t = STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX;
                 if (cosmicAge !== undefined) {
                     this.syncBirthAge(cosmicAge, effG);
                 }
             } else {
+                recycleBudgetThisFrame--;
                 this.recycleToNewGeneration(cosmicAge ?? 5.0, renderer);
             }
         }
@@ -894,7 +925,12 @@ export class HeroStarSystem extends THREE.Group {
             this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, undefined, physics.strongForce || 1, dynamicsTimeYears);
             isFlashingNow = this.supernovaPhase?.isFlashing ?? false;
             if (isFlashingNow && !this._wasSupernovaFlashing) {
-                audioEngine.playSupernovaSound();
+                // Oct 16 review P2-4: attenuate by camera distance so every
+                // on-screen star going supernova no longer blasts at full
+                // gain. Half volume at the LOD fade distance; inaudible
+                // (skipped) beyond roughly 4x that distance.
+                const volume = supernovaVolumeForDistanceSq(distSq);
+                if (volume >= SUPERNOVA_MIN_VOLUME) audioEngine.playSupernovaSound(volume);
             }
         } else {
             this.remnantPhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, globalFade);

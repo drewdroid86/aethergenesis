@@ -50,6 +50,10 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: false
           summary-always: true
-          comment-always: true
+          # Comments only on pull requests. On a push to main the action would
+          # post a commit comment, which needs contents: write; with the
+          # read-only token it failed with "Resource not accessible by
+          # integration" and turned the run red after every merge.
+          comment-always: ${{ github.event_name == 'pull_request' }}
           alert-threshold: '120%'
-          comment-on-alert: true
+          comment-on-alert: ${{ github.event_name == 'pull_request' }}

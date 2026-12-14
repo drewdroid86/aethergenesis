@@ -128,3 +128,12 @@ test('F27-3: TargetLockHUD uses shared formatHudPhaseLabel with PHASE_TITLES', (
     'Stellar Remnant'
   );
 });
+
+test('F27-4: TargetLockHUD shows the current (post-mass-loss) mass, not the birth mass', () => {
+  const lock = src('src/ui/navigation/TargetLockHUD.tsx');
+  assert.ok(
+    lock.includes('(star.currentMass ?? star.mass).toFixed(2)'),
+    'TargetLockHUD Mass must read currentMass ?? mass like SpatialLabelsLayer and InspectPanel'
+  );
+  assert.ok(!lock.includes('{star.mass.toFixed(2)}'), 'TargetLockHUD must not show the birth mass');
+});
