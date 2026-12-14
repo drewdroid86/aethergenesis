@@ -15,6 +15,10 @@ const MAX_WALL_DT_SEC = 0.25;
 let tickTimeout: any = null;
 let dtAccumulator = 0;
 let generation = 0;
+// Seq of the last roster-changing message handled (INIT / ADD_BODY /
+// RESET_BODIES), echoed on every ROSTER so the main thread knows when its
+// view of the roster has caught up (Codex P2 on #283).
+let lastRosterSeq = 0;
 // AESTHETIC: scene-scale interaction boundaries supplied by the stellar renderer.
 // Capture is deliberately enlarged to the visible shadow; this is not a GR solver.
 let blastRadius_au = 0;
@@ -99,7 +103,7 @@ export interface RosterEntry {
  */
 function emitRoster(): void {
     const roster: RosterEntry[] = bodies.map((b) => ({ id: b.id, type: b.type, ...(b.catalogId ? { catalogId: b.catalogId } : {}) }));
-    (self as any).postMessage({ type: 'ROSTER', bodies: roster, generation });
+    (self as any).postMessage({ type: 'ROSTER', bodies: roster, generation, seq: lastRosterSeq });
 }
 
 // ─── Worker→main physics events (Phase A) ───────────────────────────────────
@@ -220,6 +224,7 @@ self.onmessage = (e) => {
     const { type, payload } = e.data;
     if (type === 'INIT') {
         generation = payload.generation ?? 0;
+        if (typeof payload.seq === 'number') lastRosterSeq = payload.seq;
         blastRadius_au = captureRadius_au = 0;
         // Validate inbound bodies — same poison guard as ADD_BODY (a single
         // NaN field used to freeze the integration loop forever).
@@ -270,6 +275,7 @@ self.onmessage = (e) => {
         retireDestroyedBodies();
         emitBuffer();
     } else if (type === 'ADD_BODY') {
+        if (typeof payload?.seq === 'number') lastRosterSeq = payload.seq;
         // PH2 fix: reject malformed bodies instead of letting them poison the
         // integration (a single NaN field used to freeze the loop forever).
         if (isValidBody(payload.body)) {
@@ -281,6 +287,8 @@ self.onmessage = (e) => {
             emitBuffer();
         } else {
             console.warn('[nbody] ADD_BODY rejected: malformed body payload', payload.body);
+            // Still ack the seq so the main thread does not wait forever.
+            emitRoster();
         }
     } else if (type === 'SET_RUNNING') {
         const nextRunning = payload.isRunning !== undefined ? payload.isRunning : payload.running;
@@ -325,6 +333,7 @@ self.onmessage = (e) => {
         }
     } else if (type === 'RESET_BODIES') {
         generation = payload.generation ?? generation;
+        if (typeof payload.seq === 'number') lastRosterSeq = payload.seq;
         blastRadius_au = captureRadius_au = 0;
         const inboundReset = Array.isArray(payload.bodies) ? payload.bodies : [];
         const rejectedReset = inboundReset.filter((b: any) => !isValidBody(b)).length;
