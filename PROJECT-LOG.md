@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-14 — Target lock shows current mass (Oct 16 review P2-2) (Claude Code)
+- **Cause:** `src/ui/navigation/TargetLockHUD.tsx` showed `star.mass` (birth mass). After mass loss a red giant or remnant still read its birth mass there, while the labels layer and Inspect panel showed `currentMass`.
+- **Change:** The Mass line now reads `(star.currentMass ?? star.mass)`, matching `SpatialLabelsLayer` and `InspectPanel`.
+- **Test:** Added `F27-4` in `scripts/e2e/f27_planetary_nebula_hud_label.test.ts` (source check for the current-mass read).
+
 ### 2026-12-14 — Supernova sound scales with distance (Oct 16 review P2-4) (Claude Code)
 - **Cause:** `HeroStarSystem.update` played `audioEngine.playSupernovaSound()` at a fixed 0.4 gain whenever any on-screen star started its supernova flash, however far from the camera.
 - **Change:** New `supernovaVolumeForDistanceSq(distSq)` in `HeroStarSystem.ts` (1 at the star, 0.5 at the LOD fade distance, falling with distance squared). The flash plays the sound at that volume and skips it below `SUPERNOVA_MIN_VOLUME` (0.05). `AudioEngine.playSupernovaSound(volume = 1)` scales its gain; other callers are unchanged.
