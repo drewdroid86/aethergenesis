@@ -23,6 +23,11 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-14 — Supernova sound scales with distance (Oct 16 review P2-4) (Claude Code)
+- **Cause:** `HeroStarSystem.update` played `audioEngine.playSupernovaSound()` at a fixed 0.4 gain whenever any on-screen star started its supernova flash, however far from the camera.
+- **Change:** New `supernovaVolumeForDistanceSq(distSq)` in `HeroStarSystem.ts` (1 at the star, 0.5 at the LOD fade distance, falling with distance squared). The flash plays the sound at that volume and skips it below `SUPERNOVA_MIN_VOLUME` (0.05). `AudioEngine.playSupernovaSound(volume = 1)` scales its gain; other callers are unchanged.
+- **Test:** Added `F22-2` in `scripts/e2e/f22_offscreen_light_redgiant_bounds.test.ts` (volume curve plus source checks).
+
 ### 2026-11-30 — Gargantua Phase 1: fake-Kerr disk, D-shadow, film default (Claude Code)
 - Source: "Gargantua-Style Black Hole for AetherGenesis" research report (phased plan; Phase 1 recommended ship point). The report did not read the code; Phase 0 audit against `RemnantPhase.ts`, `cinematic.frag.glsl`, `pipeline.ts`:
   - `BH_DISK_INNER = 1.15` is b_c itself (shadow limb, scene units at 21.2 M☉), not 1.15 × shadow radius. The disk mesh is an apparent image whose inner edge is the limb, b_c = √27 r_g; r_g = 0.2213 mesh units. Outer edge 4.8 = 21.7 r_g (≈ 10.8 r_s), outer fade from 18 r_g.
