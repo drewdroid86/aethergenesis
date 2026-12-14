@@ -5,7 +5,7 @@ import { Engine } from '../../core/engine';
 import { HeroStarSystem } from '../../rendering/systems/HeroStarSystem';
 import { NebulaSystem } from '../../rendering/systems/NebulaSystem';
 import { PHASES, STELLAR_CONSTANTS } from '../../core/constants';
-import { DYNAMICS_RATE, ENCOUNTER_DYNAMICS_RATE } from '../../constants/simulation';
+import { ENCOUNTER_DYNAMICS_RATE } from '../../constants/simulation';
 import { PhysicsConstants, DEFAULT_CONSTANTS } from '../../types/physics';
 import { getNumStarsForTier, PerformanceTier } from '../../utils/performance';
 import { OrbitalBody, buildWorkerBodiesFromOrbits, keplerianToCartesian } from '../../simulation/OrbitalMechanics';
@@ -151,10 +151,6 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
     const restoreDynamicsRate = useCallback(() => {
         encounterStarRef.current = null;
         if (engineRef.current) engineRef.current.dynamicsRateOverride = null;
-        nbodyWorkerRef.current?.postMessage({
-            type: 'SET_DYNAMICS_RATE',
-            payload: { yr_per_s: DYNAMICS_RATE[timeScaleRef.current] }
-        });
     }, []);
 
     // Sync worker dynamics rate when timeScale state changes
@@ -478,7 +474,6 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         } else engine.forceSupernova();
         lastSyncedWorkerMassRef.current = star.currentMass;
         engine.dynamicsRateOverride = ENCOUNTER_DYNAMICS_RATE;
-        worker.postMessage({ type: 'SET_DYNAMICS_RATE', payload: { yr_per_s: ENCOUNTER_DYNAMICS_RATE } });
         engine.isPaused = false;
         engine.isPlayingCosmic = true;
         setIsPaused(false);
@@ -694,11 +689,14 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                         bodies: [],
                         generation: workerGeneration,
                         centralMass_solar: centralMass,
-                        yr_per_s: DYNAMICS_RATE[timeScaleRef.current],
+                        clock: 'engine',
                         isRunning: !isPausedRef.current,
                         seq: nextRosterSeq()
                     }
                 });
+
+                engine.onDynamicsAdvance = (dtYr) =>
+                    worker.postMessage({ type: 'ADVANCE', payload: { dt_yr: dtYr } });
 
                 // M2: recycle/respawn re-key. A star that exhausts its lifecycle
                 // resamples mass and rebuilds its roster out from under the
@@ -961,6 +959,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 window.removeEventListener('pointerup', onPointerUp);
                 
                 engine.stop();
+                engine.onDynamicsAdvance = null;
 
                 if (nbodyWorkerRef.current) {
                     nbodyWorkerRef.current.terminate();
