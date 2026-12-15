@@ -183,3 +183,14 @@ test('F32-6: idle engine-mode ticks without ADVANCE do not advance collision coo
     const idleCollisions = posted.filter(m => m.type === 'SIM_EVENT' && m.event?.type === 'COLLISION');
     assert.equal(idleCollisions.length, 0, `Expected 0 COLLISION events during idle ticks, got ${idleCollisions.length}`);
 });
+
+test('F32-7: pausing in engine mode keeps ADVANCE time that has not been integrated yet', () => {
+    posted.length = 0;
+    dispatch('INIT', { bodies: [circularEarth()], centralMass_solar: 1.0, clock: 'engine', isRunning: false });
+    dispatch('ADVANCE', { dt_yr: 1e-4 });
+    dispatch('SET_RUNNING', { isRunning: false });
+    physicsTickInner();
+    const t = posted.filter(m => m.type === 'UPDATE').at(-1)?.sim_time_yr;
+    assert.ok(typeof t === 'number' && Math.abs(t - 1e-4) < 1e-9,
+        `Expected the pre-pause ADVANCE (1e-4 yr) to be integrated, got sim_time_yr=${t}`);
+});
