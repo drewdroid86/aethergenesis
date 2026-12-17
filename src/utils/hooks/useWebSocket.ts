@@ -7,6 +7,27 @@ interface UseWebSocketProps {
     selectedStarRef: React.MutableRefObject<HeroStarSystem | null>;
 }
 
+export const WS_INITIAL_RECONNECT_DELAY_MS = 1000;
+export const WS_MAX_RECONNECT_DELAY_MS = 60000;
+export const WS_MAX_RECONNECT_FAILURES = 5;
+export const WS_OFFLINE_MESSAGE = 'WS unavailable — running offline';
+
+/**
+ * Exponential backoff delay (1s, 2s, 4s, 8s... capped at 60s) for consecutive
+ * WebSocket connection failures. Returns null once the failure limit is reached.
+ */
+export function nextReconnectDelayMs(
+    consecutiveFailures: number,
+    maxFailures: number = WS_MAX_RECONNECT_FAILURES,
+): number | null {
+    if (consecutiveFailures < 1) return WS_INITIAL_RECONNECT_DELAY_MS;
+    if (consecutiveFailures >= maxFailures) return null;
+    return Math.min(
+        WS_INITIAL_RECONNECT_DELAY_MS * Math.pow(2, consecutiveFailures - 1),
+        WS_MAX_RECONNECT_DELAY_MS,
+    );
+}
+
 export function resolveWebSocketToken(rawToken: unknown, isDev: boolean): string | null {
     const token = typeof rawToken === 'string' ? rawToken.trim() : '';
     if (!token) {
@@ -39,19 +60,21 @@ export function useWebSocket({ engineRef, selectedStarRef }: UseWebSocketProps) 
         }
         const wsUrl = `${protocol}//${host}${port ? `:${port}` : ''}`;
         let socket: WebSocket | null = null;
-        let reconnectTimeout: ReturnType<typeof setTimeout>;
+        let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
         let pingInterval: ReturnType<typeof setInterval> | null = null;
-        let reconnectDelay = 3000;
-        const maxReconnectDelay = 60000;
+        let consecutiveFailures = 0;
+        let isOffline = false;
+        let unmounted = false;
 
         const connect = () => {
+            if (unmounted || isOffline) return;
             console.log(`Connecting simulation to WebSocket at ${wsUrl} (using subprotocol auth)...`);
             socket = new WebSocket(wsUrl, wsToken);
             wsRef.current = socket;
 
             socket.onopen = () => {
                 console.log('Simulation WebSocket connected.');
-                reconnectDelay = 3000; // Reset backoff delay on connection success
+                consecutiveFailures = 0;
 
                 // Client-side heartbeat keepalive (ping every 30s)
                 if (pingInterval) clearInterval(pingInterval);
@@ -69,8 +92,8 @@ export function useWebSocket({ engineRef, selectedStarRef }: UseWebSocketProps) 
             socket.onmessage = (event) => {
                 try {
                     const msg = JSON.parse(event.data);
-                    if (msg.type === 'pong') {
-                        return; // Heartbeat ack received
+                    if (msg.type === 'pong' || msg.type === 'hello') {
+                        return; // Heartbeat ack / server session greeting
                     }
                     if (msg.type === 'event') {
                         console.log('Received event command from WS:', msg);
@@ -92,28 +115,45 @@ export function useWebSocket({ engineRef, selectedStarRef }: UseWebSocketProps) 
                     clearInterval(pingInterval);
                     pingInterval = null;
                 }
-                console.error(`[WS Diagnostic] Closed. Code: ${event.code}, Reason: "${event.reason || 'None'}", Clean: ${event.wasClean}, readyState: ${socket?.readyState}. Reconnecting in ${reconnectDelay / 1000}s...`);
-                reconnectTimeout = setTimeout(connect, reconnectDelay);
-                reconnectDelay = Math.min(reconnectDelay * 2, maxReconnectDelay); // Exponential backoff
+                if (unmounted || isOffline) return;
+
+                consecutiveFailures += 1;
+                const delay = nextReconnectDelayMs(consecutiveFailures);
+                if (delay === null) {
+                    isOffline = true;
+                    wsRef.current = null;
+                    console.warn(WS_OFFLINE_MESSAGE);
+                    return;
+                }
+
+                console.warn(
+                    `[WS Diagnostic] Closed. Code: ${event.code}, Reason: "${event.reason || 'None'}", Clean: ${event.wasClean}, readyState: ${socket?.readyState}. Reconnecting in ${delay / 1000}s (attempt ${consecutiveFailures}/${WS_MAX_RECONNECT_FAILURES})...`
+                );
+                reconnectTimeout = setTimeout(connect, delay);
             };
 
-            socket.onerror = (event: Event) => {
-                console.error(`[WS Diagnostic] Error. Event type: ${event.type}, readyState: ${socket?.readyState}, url: ${socket?.url}`);
+            socket.onerror = () => {
+                // Close handler drives backoff and emits the diagnostic/offline message.
             };
         };
 
         connect();
 
         return () => {
+            unmounted = true;
             if (pingInterval) {
                 clearInterval(pingInterval);
                 pingInterval = null;
             }
             if (socket) {
                 socket.onclose = null;
+                socket.onerror = null;
                 socket.close();
             }
-            clearTimeout(reconnectTimeout);
+            if (reconnectTimeout !== null) {
+                clearTimeout(reconnectTimeout);
+                reconnectTimeout = null;
+            }
         };
     }, [engineRef, selectedStarRef]);
 
