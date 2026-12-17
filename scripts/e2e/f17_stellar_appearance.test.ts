@@ -14,6 +14,9 @@ import {
     kerrShadowProfile, BH_SHADOW_PROFILE_SAMPLES,
 } from '../../src/simulation/phases/RemnantPhase';
 import { DEFAULT_CONSTANTS } from '../../src/types/physics';
+import {
+    parseShotParam, formatShotFilename, createShotHook, SHOT_MIN_STABLE_FRAMES,
+} from '../../src/utils/shotHook';
 
 const source = (path: string) => readFileSync(path, 'utf8');
 
@@ -242,4 +245,109 @@ test('F17: cinematic pass draws the D outline and an n = 1 sub-ring from the hol
     assert.ok(pipeline.includes('kerrShadowProfile(spin, inclination, profile)'));
     assert.ok(pipeline.includes("getObjectByName('bhDisk')"), 'spin comes from the disk preset');
     assert.ok(pipeline.includes('crossVectors(normal, toCamera)'), 'D faces the approaching limb');
+});
+
+test('F17: ?shot query parser and filename formatter', () => {
+    assert.equal(parseShotParam(''), null);
+    assert.equal(parseShotParam('?seed=abc'), null);
+    assert.equal(parseShotParam('?shot=false'), null);
+    assert.equal(parseShotParam('?shot=OFF'), null);
+    assert.equal(parseShotParam('?shot=no'), null);
+
+    assert.deepEqual(parseShotParam('?shot'), { delayMs: 0 });
+    assert.deepEqual(parseShotParam('?shot='), { delayMs: 0 });
+    assert.deepEqual(parseShotParam('?shot=true'), { delayMs: 0 });
+    assert.deepEqual(parseShotParam('?shot=0'), { delayMs: 0 });
+    assert.deepEqual(parseShotParam('?shot=1'), { delayMs: 1000 });
+    assert.deepEqual(parseShotParam('?foo=bar&shot=2.5'), { delayMs: 2500 });
+    assert.deepEqual(parseShotParam('?shot=-3'), { delayMs: 0 });
+    assert.deepEqual(parseShotParam('?shot=invalid'), { delayMs: 0 });
+
+    const fixedDate = new Date('2026-12-17T05:30:00.123Z');
+    const filename = formatShotFilename(fixedDate);
+    assert.equal(filename, 'aethergenesis-shot-2026-12-17T05-30-00-123Z.png');
+    assert.ok(!filename.includes(':'), 'filename must be filesystem-safe across OSes');
+});
+
+test('F17: ?shot hook waits for stable frames + optional delay, renders composer before readback, and captures once', () => {
+    assert.equal(createShotHook(''), null, 'disabled when ?shot is absent');
+
+    const callOrder: string[] = [];
+    const captures: { dataUrl: string; filename: string }[] = [];
+    const samplePng = 'data:image/png;base64,iVBORw0KGgo=';
+    const fixedDate = new Date('2026-12-17T06:00:00.000Z');
+
+    const hook = createShotHook('?shot=1.5', {
+        minFrames: 3,
+        createDate: () => fixedDate,
+        onCapture: (dataUrl, filename) => {
+            callOrder.push('download');
+            captures.push({ dataUrl, filename });
+        },
+    });
+    assert.ok(hook, 'hook activates for ?shot=1.5');
+    assert.equal(SHOT_MIN_STABLE_FRAMES, 15);
+
+    const target = {
+        appTime: 4.25,
+        pipeline: {
+            render(appTime: number, delta: number) {
+                callOrder.push(`pipeline.render(${appTime},${delta})`);
+            },
+        },
+        renderer: {
+            domElement: {
+                width: 0,
+                height: 0,
+                toDataURL(type?: string) {
+                    callOrder.push(`toDataURL(${type})`);
+                    return samplePng;
+                },
+            },
+        },
+    };
+
+    // Zero-size canvas frames are ignored until layout produces a backing store.
+    assert.equal(hook.onFrame(target, 100), false);
+    assert.equal(hook.captured, false);
+
+    target.renderer.domElement.width = 1280;
+    target.renderer.domElement.height = 720;
+
+    // Wait for minFrames (3) AND delayMs (1500ms from first valid frame at t=1000).
+    assert.equal(hook.onFrame(target, 1000), false);
+    assert.equal(hook.onFrame(target, 1500), false);
+    assert.equal(hook.onFrame(target, 2400), false); // 3 frames reached, only 1400ms elapsed
+    assert.equal(captures.length, 0);
+
+    // Threshold met at t=2500 -> forces full composer render then synchronous readback.
+    assert.equal(hook.onFrame(target, 2500), true);
+    assert.equal(hook.captured, true);
+    assert.deepEqual(callOrder, [
+        'pipeline.render(4.25,0)',
+        'toDataURL(image/png)',
+        'download',
+    ]);
+    assert.deepEqual(captures, [{
+        dataUrl: samplePng,
+        filename: 'aethergenesis-shot-2026-12-17T06-00-00-000Z.png',
+    }]);
+
+    // Subsequent frames are no-ops (one-shot).
+    assert.equal(hook.onFrame(target, 3000), false);
+    assert.equal(captures.length, 1);
+
+    // Cancelled hook never captures.
+    const cancelled = createShotHook('?shot', { minFrames: 1, onCapture: () => { throw new Error('must not fire'); } });
+    assert.ok(cancelled);
+    cancelled.cancel();
+    assert.equal(cancelled.onFrame(target, 0), false);
+
+    // Wiring & preserveDrawingBuffer invariants.
+    const engineSrc = source('src/core/engine.ts');
+    assert.ok(!engineSrc.includes('preserveDrawingBuffer'), 'must not flip preserveDrawingBuffer globally');
+    const simSrc = source('src/utils/hooks/useSimulation.ts');
+    assert.ok(simSrc.includes('createShotHook(window.location.search)'));
+    assert.ok(simSrc.includes('shotHook.onFrame(engine)'));
+    assert.ok(simSrc.includes('shotHook?.cancel()'));
 });
