@@ -6,7 +6,13 @@ import { GEOMETRIES } from './geometries';
 import { STELLAR_CONSTANTS } from '../../core/constants';
 import { phaseCounters } from '../../utils/performance';
 import { mulberry32 } from '../../physics/math';
-import { createStellarSurfaceUniforms, updateStellarSurfaceUniforms } from '../../rendering/stellarAppearance';
+import {
+    createStellarSurfaceUniforms,
+    updateStellarSurfaceUniforms,
+    GRANULE_SCALE_RED_GIANT,
+    computeStellarRotationRate,
+    updateStellarRotationMatrix,
+} from '../../rendering/stellarAppearance';
 
 // TODO: Expand seeded determinism across all visual phases when star/universe seeds are propagated to phase inits.
 export const DEFAULT_RED_GIANT_SEED = 1337;
@@ -24,6 +30,7 @@ export class RedGiantPhase implements PhaseComponent {
     private baseRadius: number;
     private tHeat: number;
     private seed: number;
+    private rotationRate: number;
 
     private initialized = false;
 
@@ -31,6 +38,7 @@ export class RedGiantPhase implements PhaseComponent {
         this.baseRadius = baseRadius;
         this.tHeat = tHeat;
         this.seed = seed;
+        this.rotationRate = computeStellarRotationRate('red_giant', baseRadius);
         phaseCounters.inits++;
     }
 
@@ -54,6 +62,8 @@ export class RedGiantPhase implements PhaseComponent {
                 ...this.surfaceUniforms,
                 uTime: { value: 0 },
                 uTurbulence: { value: 0.8 },
+                uGranuleScale: { value: GRANULE_SCALE_RED_GIANT },
+                uRotationMatrix: { value: new THREE.Matrix3() },
                 uOpacity: { value: 0.0 },
                 uHbar: { value: 1.0 },
                 uLowDetail: { value: 0.0 }
@@ -61,13 +71,16 @@ export class RedGiantPhase implements PhaseComponent {
             transparent: true, blending: THREE.NormalBlending
         });
         this.redGiantMat.name = 'RedGiantPhaseMaterial';
-        this.redGiantMat.customProgramCacheKey = () => 'red_giant_star_material_v2';
+        this.redGiantMat.customProgramCacheKey = () => 'red_giant_star_material_v3';
         this.redGiantMesh = new THREE.Mesh(GEOMETRIES.redGiant, this.redGiantMat);
         this.redGiantGroup.add(this.redGiantMesh);
 
         // Replace the flat halo with the shared structured corona, at the same draw count.
         this._haloMat = new THREE.ShaderMaterial({
             uniforms: {
+                uTime: { value: 0 },
+                uRotationRate: { value: this.rotationRate },
+                uLowDetail: { value: 0.0 },
                 uColor: this.surfaceUniforms.uColor,
                 uHotColor: this.surfaceUniforms.uHotColor,
                 uOpacity: { value: 0.0 },
@@ -81,7 +94,7 @@ export class RedGiantPhase implements PhaseComponent {
             blending: THREE.AdditiveBlending
         });
         this._haloMat.name = 'RedGiantCoronaMaterial';
-        this._haloMat.customProgramCacheKey = () => 'red_giant_corona_material_v2';
+        this._haloMat.customProgramCacheKey = () => 'red_giant_corona_material_v3';
         this._haloMesh = new THREE.Mesh(GEOMETRIES.redGiant, this._haloMat);
         this.redGiantGroup.add(this._haloMesh);
 
@@ -151,9 +164,15 @@ export class RedGiantPhase implements PhaseComponent {
             this.flareMesh.scale.setScalar(giantScale / this.baseRadius);
         }
         
+        const lowDetailVal = (lowDetail || false) ? 1.0 : 0.0;
         this.redGiantMat.uniforms.uTime.value = appTime;
         this.redGiantMat.uniforms.uHbar.value = physics.hbar || 1.0;
-        this.redGiantMat.uniforms.uLowDetail.value = (lowDetail || false) ? 1.0 : 0.0;
+        this.redGiantMat.uniforms.uLowDetail.value = lowDetailVal;
+        updateStellarRotationMatrix(this.redGiantMat.uniforms.uRotationMatrix.value, appTime * this.rotationRate);
+        if (this._haloMat) {
+            this._haloMat.uniforms.uTime.value = appTime;
+            this._haloMat.uniforms.uLowDetail.value = lowDetailVal;
+        }
         this.flareMat.uniforms.uTime.value = appTime;
 
         const effectiveTemp = currentTemp ?? this.getCurrentTemp(t);
