@@ -14,6 +14,7 @@ import { SimulationCoordinator } from '../../simulation/SimulationCoordinator';
 import { actionLog, ingestWorkerEvent } from '../../simulation/ActionLog';
 import { buildSpawnBody, nextCatalogId, type SpawnMode } from '../../simulation/spawnBody';
 import { applyStarLifecycleScrub } from '../../simulation/stellarAge';
+import { createShotHook } from '../shotHook';
 
 // Sub-hooks
 import { useWebSocket } from './useWebSocket';
@@ -847,6 +848,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 5: 'remnant'
             };
             let lastDestructionKey = '';
+            const shotHook = typeof window !== 'undefined' ? createShotHook(window.location.search) : null;
 
             coordinator.onTick = (cosmicAgeVal, delta) => {
                 try {
@@ -937,6 +939,9 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                             uiRefs.stellarSlider.current.setAttribute('aria-valuetext', `${perc}% of Stellar Lifecycle (${sPhase})`);
                         }
                     }
+                    if (shotHook && !shotHook.captured) {
+                        shotHook.onFrame(engine);
+                    }
                 } catch (err: any) {
                     console.error('[AetherGenesis] Tick callback error:', err);
                     setFatalError((prev) => prev || (err.message || 'Unknown render error'));
@@ -953,6 +958,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             window.addEventListener('resize', handleResize);
 
             return () => {
+                shotHook?.cancel();
                 window.removeEventListener('resize', handleResize);
                 window.removeEventListener('pointerdown', onPointerDown);
                 window.removeEventListener('pointermove', onPointerMove);
