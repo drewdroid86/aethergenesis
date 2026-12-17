@@ -291,12 +291,16 @@ self.onmessage = (e) => {
     } else if (type === 'SET_RUNNING') {
         const nextRunning = payload.isRunning !== undefined ? payload.isRunning : payload.running;
         isRunning = Boolean(nextRunning);
+        // In engine mode, time already sent by ADVANCE is also counted in the
+        // engine's dynamicsTimeYears, so keep it for the next tick after resume
+        // instead of dropping it (Codex P2 on #285). The wall-clock fallback
+        // has nothing pending between ticks, so clearing it there is safe.
         if (!isRunning && tickTimeout) {
             clearTimeout(tickTimeout);
             tickTimeout = null;
-            dtAccumulator = 0;
+            if (!engineDriven) dtAccumulator = 0;
         } else if (!isRunning) {
-            dtAccumulator = 0;
+            if (!engineDriven) dtAccumulator = 0;
         } else if (isRunning && !tickTimeout) {
             physicsTick();
         }
