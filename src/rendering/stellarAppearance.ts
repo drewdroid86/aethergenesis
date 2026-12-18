@@ -76,3 +76,57 @@ export function updateStellarSurfaceUniforms(uniforms: StellarSurfaceUniforms, t
         limbCoefficient(650, temperature), limbCoefficient(550, temperature), limbCoefficient(450, temperature),
     );
 }
+
+/** Relative convection-cell scale per evolutionary phase (red giants form 4–6× larger supergranules). */
+export const GRANULE_SCALE_MAIN_SEQUENCE = 1.0;
+export const GRANULE_SCALE_RED_GIANT = 5.0;
+export const GRANULE_SCALE_PROTOSTAR = 2.0;
+
+export type StellarSurfacePhase = 'main_sequence' | 'red_giant' | 'protostar';
+
+/**
+ * Per-star visual angular rotation rate (rad/s) for surface + corona co-rotation.
+ * Cool convective dwarfs spin modestly under magnetic braking; hot stars above
+ * the Kraft break (~1.3 M☉) spin briskly; bloated red giants conserve angular
+ * momentum with slow, heavy rotation.
+ */
+export function computeStellarRotationRate(phase: StellarSurfacePhase, massOrRadius: number): number {
+    // AESTHETIC: not physics-derived, intentional real-time visual rotation rate.
+    if (phase === 'main_sequence') {
+        const m = Number.isFinite(massOrRadius) && massOrRadius > 0 ? massOrRadius : 1.0;
+        const kraft = THREE.MathUtils.smoothstep(m, 1.1, 2.5);
+        const slowTrend = 0.055 + 0.025 * THREE.MathUtils.clamp(m, 0.08, 1.5);
+        return slowTrend + 0.12 * kraft;
+    }
+    if (phase === 'red_giant') {
+        const r = THREE.MathUtils.clamp(
+            Number.isFinite(massOrRadius) && massOrRadius > 0 ? massOrRadius : 1.0,
+            0.2,
+            10.0,
+        );
+        return 0.028 / (1.0 + 0.12 * Math.log1p(r));
+    }
+    const r = THREE.MathUtils.clamp(
+        Number.isFinite(massOrRadius) && massOrRadius > 0 ? massOrRadius : 1.0,
+        0.1,
+        10.0,
+    );
+    return 0.11 + 0.04 * THREE.MathUtils.smoothstep(r, 0.3, 3.0);
+}
+
+/**
+ * Writes a Y-axis rotation matrix in-place (zero allocations) so rotating the
+ * 3D surface noise domain (`uRotationMatrix * vLocalPosition`) co-rotates in
+ * exact lockstep with coronal streamer drift (`theta - angle`).
+ */
+export function updateStellarRotationMatrix(out: THREE.Matrix3, angleRad: number): void {
+    const angle = Number.isFinite(angleRad) ? angleRad : 0;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    out.set(
+        c, 0, s,
+        0, 1, 0,
+        -s, 0, c,
+    );
+}
+

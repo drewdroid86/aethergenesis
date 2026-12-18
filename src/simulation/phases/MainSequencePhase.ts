@@ -5,7 +5,13 @@ import { subtleDisplacementVS, starSurfaceFS, glowVS, glowFS } from '../../rende
 import { GEOMETRIES } from './geometries';
 import { STELLAR_CONSTANTS } from '../../core/constants';
 import { phaseCounters } from '../../utils/performance';
-import { createStellarSurfaceUniforms, updateStellarSurfaceUniforms } from '../../rendering/stellarAppearance';
+import {
+    createStellarSurfaceUniforms,
+    updateStellarSurfaceUniforms,
+    GRANULE_SCALE_MAIN_SEQUENCE,
+    computeStellarRotationRate,
+    updateStellarRotationMatrix,
+} from '../../rendering/stellarAppearance';
 import { computeLuminosity } from '../StellarPhysics';
 
 // BOLT: Static scratchpad to eliminate per-frame allocations
@@ -25,6 +31,7 @@ export class MainSequencePhase implements PhaseComponent {
     private parent!: THREE.Group;
     private mass: number;
     private baseRadius: number;
+    private rotationRate: number;
 
     private _coronaMat?: THREE.ShaderMaterial;
     private surfaceUniforms = createStellarSurfaceUniforms();
@@ -45,6 +52,7 @@ export class MainSequencePhase implements PhaseComponent {
     constructor(mass: number, baseRadius: number) {
         this.mass = mass;
         this.baseRadius = baseRadius;
+        this.rotationRate = computeStellarRotationRate('main_sequence', mass);
         phaseCounters.inits++;
     }
 
@@ -74,6 +82,8 @@ export class MainSequencePhase implements PhaseComponent {
                 ...this.surfaceUniforms,
                 uTime: { value: 0 },
                 uTurbulence: { value: 1.0 },
+                uGranuleScale: { value: GRANULE_SCALE_MAIN_SEQUENCE },
+                uRotationMatrix: { value: new THREE.Matrix3() },
                 uOpacity: { value: 0.0 },
                 uHbar: { value: 1.0 },
                 uLowDetail: { value: 0.0 }
@@ -81,7 +91,7 @@ export class MainSequencePhase implements PhaseComponent {
             transparent: true, blending: THREE.NormalBlending
         });
         this.starMat.name = 'MainSequenceStarMaterial';
-        this.starMat.customProgramCacheKey = () => 'main_sequence_star_material_v2';
+        this.starMat.customProgramCacheKey = () => 'main_sequence_star_material_v3';
         this.starMesh = new THREE.Mesh(GEOMETRIES.mainSeq, this.starMat);
         this.starMesh.scale.setScalar(this.baseRadius); // BOLT: Set scale once
 
@@ -90,6 +100,9 @@ export class MainSequencePhase implements PhaseComponent {
         // Atmospheric corona glow
         const coronaMat = new THREE.ShaderMaterial({
             uniforms: {
+                uTime: { value: 0 },
+                uRotationRate: { value: this.rotationRate },
+                uLowDetail: { value: 0.0 },
                 uColor: this.surfaceUniforms.uColor,
                 uHotColor: this.surfaceUniforms.uHotColor,
                 uOpacity: { value: 0.0 },
@@ -103,7 +116,7 @@ export class MainSequencePhase implements PhaseComponent {
             side: THREE.BackSide
         });
         coronaMat.name = 'MainSequenceCoronaShaderMaterial';
-        coronaMat.customProgramCacheKey = () => 'main_sequence_corona_material_v2';
+        coronaMat.customProgramCacheKey = () => 'main_sequence_corona_material_v3';
         this.coronaMesh = new THREE.Mesh(GEOMETRIES.corona, coronaMat);
         // AESTHETIC: not physics-derived, intentional 35% corona envelope.
         this.coronaMesh.scale.setScalar(this.baseRadius * 1.35 / 1.15);
@@ -224,9 +237,15 @@ export class MainSequencePhase implements PhaseComponent {
 
     update(delta: number, appTime: number, cameraPos: THREE.Vector3, physics: PhysicsConstants, _t: number, lowDetail?: boolean, currentTemp?: number): void {
         // BOLT: Removed redundant scale assignment
+        const lowDetailVal = (lowDetail || false) ? 1.0 : 0.0;
         this.starMat.uniforms.uTime.value = appTime;
         this.starMat.uniforms.uHbar.value = physics.hbar || 1.0;
-        this.starMat.uniforms.uLowDetail.value = (lowDetail || false) ? 1.0 : 0.0;
+        this.starMat.uniforms.uLowDetail.value = lowDetailVal;
+        updateStellarRotationMatrix(this.starMat.uniforms.uRotationMatrix.value, appTime * this.rotationRate);
+        if (this._coronaMat) {
+            this._coronaMat.uniforms.uTime.value = appTime;
+            this._coronaMat.uniforms.uLowDetail.value = lowDetailVal;
+        }
         if (this.flareMesh) {
             this.flareMesh.visible = !lowDetail;
         }

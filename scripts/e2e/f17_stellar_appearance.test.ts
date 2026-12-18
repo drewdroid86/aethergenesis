@@ -6,6 +6,8 @@ import { colorTempToRGB } from '../../src/physics/math';
 import {
     createStellarSurfaceUniforms, updateStellarSurfaceUniforms,
     thermalPalette, THERMAL_PALETTE_MIN_K, THERMAL_PALETTE_MAX_K, THERMAL_PALETTE_SIZE,
+    GRANULE_SCALE_MAIN_SEQUENCE, GRANULE_SCALE_RED_GIANT, GRANULE_SCALE_PROTOSTAR,
+    computeStellarRotationRate, updateStellarRotationMatrix,
 } from '../../src/rendering/stellarAppearance';
 import {
     RemnantPhase, BLACK_HOLE_PRESETS, DEFAULT_BLACK_HOLE_PRESET, BH_MAX_SPIN,
@@ -351,3 +353,100 @@ test('F17: ?shot hook waits for stable frames + optional delay, renders composer
     assert.ok(simSrc.includes('shotHook.onFrame(engine)'));
     assert.ok(simSrc.includes('shotHook?.cancel()'));
 });
+
+test('F17: Stage 1 per-star rotation rates, orthogonal Matrix3 updater, and red-giant granule scale', () => {
+    const sunRate = computeStellarRotationRate('main_sequence', 1.0);
+    const proximaRate = computeStellarRotationRate('main_sequence', 0.122);
+    const siriusRate = computeStellarRotationRate('main_sequence', 2.063);
+    const rgRate = computeStellarRotationRate('red_giant', 1.5);
+    const protoRate = computeStellarRotationRate('protostar', 1.0);
+
+    for (const rate of [sunRate, proximaRate, siriusRate, rgRate, protoRate]) {
+        assert.ok(Number.isFinite(rate) && rate > 0, `rotation rate must be positive and finite: ${rate}`);
+    }
+    assert.ok(siriusRate > sunRate, 'stars above Kraft break rotate faster than solar-type dwarfs');
+    assert.ok(sunRate > rgRate, 'expanded red giants rotate more slowly than main-sequence dwarfs');
+    assert.ok(Number.isFinite(computeStellarRotationRate('main_sequence', NaN)));
+    assert.ok(Number.isFinite(computeStellarRotationRate('red_giant', -5)));
+
+    const ratio = GRANULE_SCALE_RED_GIANT / GRANULE_SCALE_MAIN_SEQUENCE;
+    assert.ok(ratio >= 4 && ratio <= 6, `red giant granule scale ratio ${ratio} must be 4-6x`);
+    assert.ok(GRANULE_SCALE_PROTOSTAR > 0);
+
+    const mat = new THREE.Matrix3();
+    updateStellarRotationMatrix(mat, 0);
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    mat.elements.forEach((v, idx) => near(v, identity[idx], 1e-12, `identity[${idx}]`));
+
+    const angle = Math.PI / 3;
+    updateStellarRotationMatrix(mat, angle);
+    near(mat.determinant(), 1, 1e-12, 'pure rotation matrix preserves volume');
+    const rotated = new THREE.Vector3(1, 0, 0).applyMatrix3(mat);
+    near(rotated.length(), 1, 1e-12, 'preserves unit vector length');
+    // uRotationMatrix * pos rotates by -angle around Y so surface features co-rotate with corona (theta - angle)
+    near(rotated.x, Math.cos(angle), 1e-12, 'rotated x');
+    near(rotated.y, 0, 1e-12, 'rotated y');
+    near(rotated.z, -Math.sin(angle), 1e-12, 'rotated z');
+
+    updateStellarRotationMatrix(mat, NaN);
+    mat.elements.forEach((v, idx) => near(v, identity[idx], 1e-12, `NaN fallback identity[${idx}]`));
+});
+
+test('F17: Stage 1 starSurface shader implements domain rotation, 3D F2-F1 granulation, temperature gating, and honest lowDetail', () => {
+    const shader = source('src/shaders/starSurface.frag.glsl');
+
+    assert.ok(shader.includes('uniform float uTemperatureK;'));
+    assert.ok(shader.includes('uniform float uGranuleScale;'));
+    assert.ok(shader.includes('uniform mat3 uRotationMatrix;'));
+
+    // Domain rotation + ~15% convective +Y evolution (0.042 vs old 0.28)
+    assert.ok(shader.includes('uRotationMatrix * vLocalPosition'));
+    assert.ok(shader.includes('uTime * 0.042'));
+    assert.ok(!shader.includes('uTime * 0.28'));
+
+    // 3D Worley F2-F1 reusing hash() instead of thresholded FBM granulation
+    assert.ok(shader.includes('worleyGranulation('));
+    assert.ok(shader.includes('hash(cell)'));
+    assert.ok(shader.includes('sqrt(d2) - sqrt(d1)'));
+    assert.ok(!shader.includes('granulation = fbm('));
+
+    // Honest lowDetail: no constant flattening; contrast derived from existing noise
+    assert.ok(!shader.includes('granulation = 0.5'));
+    assert.ok(!shader.includes('fineCell = 0.5'));
+    assert.ok(shader.includes('cellContrast = smoothstep(0.18, 0.62, n2)'));
+
+    // Spots & faculae fade smoothly over 6200-7800 K
+    assert.ok(shader.includes('smoothstep(6200.0, 7800.0, uTemperatureK)'));
+    assert.ok(shader.includes('* magneticActivity'));
+    assert.ok(shader.includes('15.0 / max(uGranuleScale, 0.25)'));
+});
+
+test('F17: Stage 1 corona glowFS animates with surface rate and phases wire all Stage 1 uniforms', () => {
+    const stellar = source('src/rendering/shaders/stellar.ts');
+    assert.ok(stellar.includes('export const glowFS = resolveIncludes('));
+    assert.ok(stellar.includes('#include <noise>'));
+    assert.ok(stellar.includes('uniform float uTime;'));
+    assert.ok(stellar.includes('uniform float uRotationRate;'));
+    assert.ok(stellar.includes('uniform float uLowDetail;'));
+    assert.ok(stellar.includes('uTime * uRotationRate'));
+    assert.ok(stellar.includes('noise_3d('));
+    assert.ok(stellar.includes('0.10 * streamerAmount'));
+    assert.ok(stellar.includes('if (streamerAmount > 0.001)'));
+    assert.ok(stellar.includes('mix(0.61, fullStreamers, streamerAmount)'));
+
+    for (const phase of ['MainSequence', 'RedGiant', 'Protostar']) {
+        const code = source(`src/simulation/phases/${phase}Phase.ts`);
+        assert.ok(code.includes('uGranuleScale:'), `${phase}: binds uGranuleScale`);
+        assert.ok(code.includes('uRotationMatrix:'), `${phase}: binds uRotationMatrix`);
+        assert.ok(code.includes('updateStellarRotationMatrix('), `${phase}: updates rotation matrix`);
+        assert.ok(code.includes('computeStellarRotationRate('), `${phase}: computes per-star rotation rate`);
+    }
+
+    for (const coronaPhase of ['MainSequence', 'RedGiant']) {
+        const code = source(`src/simulation/phases/${coronaPhase}Phase.ts`);
+        assert.ok(code.includes('uRotationRate: { value: this.rotationRate }'), `${coronaPhase}: shares surface rotation rate with corona`);
+        assert.ok(code.includes('.uniforms.uTime.value = appTime'), `${coronaPhase}: updates corona uTime`);
+        assert.ok(code.includes('.uniforms.uLowDetail.value = lowDetailVal'), `${coronaPhase}: updates corona uLowDetail`);
+    }
+});
+

@@ -6,7 +6,13 @@ import { GEOMETRIES } from './geometries';
 import { STELLAR_CONSTANTS } from '../../core/constants';
 import { phaseCounters } from '../../utils/performance';
 import { colorTempToRGB } from '../../physics/math';
-import { createStellarSurfaceUniforms, updateStellarSurfaceUniforms } from '../../rendering/stellarAppearance';
+import {
+    createStellarSurfaceUniforms,
+    updateStellarSurfaceUniforms,
+    GRANULE_SCALE_PROTOSTAR,
+    computeStellarRotationRate,
+    updateStellarRotationMatrix,
+} from '../../rendering/stellarAppearance';
 
 export class ProtostarPhase implements PhaseComponent {
     public protostarGroup!: THREE.Group;
@@ -15,6 +21,7 @@ export class ProtostarPhase implements PhaseComponent {
     public protostarDisk!: THREE.Mesh;
     private parent!: THREE.Group;
     private baseRadius: number;
+    private rotationRate: number;
     private surfaceUniforms = createStellarSurfaceUniforms();
 
     private _jetMat1?: THREE.ShaderMaterial;
@@ -25,6 +32,7 @@ export class ProtostarPhase implements PhaseComponent {
 
     constructor(baseRadius: number) {
         this.baseRadius = baseRadius;
+        this.rotationRate = computeStellarRotationRate('protostar', baseRadius);
         phaseCounters.inits++;
     }
 
@@ -44,6 +52,8 @@ export class ProtostarPhase implements PhaseComponent {
                 ...this.surfaceUniforms,
                 uTime: { value: 0 },
                 uTurbulence: { value: 2.0 },
+                uGranuleScale: { value: GRANULE_SCALE_PROTOSTAR },
+                uRotationMatrix: { value: new THREE.Matrix3() },
                 uOpacity: { value: 0.0 },
                 uHbar: { value: 1.0 },
                 uLowDetail: { value: 0.0 }
@@ -51,7 +61,7 @@ export class ProtostarPhase implements PhaseComponent {
             transparent: true, blending: THREE.AdditiveBlending
         });
         this.protostarMat.name = 'ProtostarPhaseMaterial';
-        this.protostarMat.customProgramCacheKey = () => 'protostar_phase_material_v2';
+        this.protostarMat.customProgramCacheKey = () => 'protostar_phase_material_v3';
         this.protostarMesh = new THREE.Mesh(GEOMETRIES.protostar, this.protostarMat);
 
         const diskMat = new THREE.MeshBasicMaterial({ color: 0xff6600, transparent: true, opacity: 0, blending: THREE.AdditiveBlending });
@@ -127,6 +137,7 @@ export class ProtostarPhase implements PhaseComponent {
         this.protostarMat.uniforms.uTime.value = appTime;
         this.protostarMat.uniforms.uHbar.value = physics.hbar || 1.0;
         this.protostarMat.uniforms.uLowDetail.value = (lowDetail || false) ? 1.0 : 0.0;
+        updateStellarRotationMatrix(this.protostarMat.uniforms.uRotationMatrix.value, appTime * this.rotationRate);
         this.protostarDisk.rotation.z += delta;
 
         if (currentTemp) {

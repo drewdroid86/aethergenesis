@@ -41,13 +41,16 @@ void main() {
 }
 `;
 
-export const glowFS = /* glsl */`
+export const glowFS = resolveIncludes(/* glsl */`
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
 
+uniform float uTime;
+uniform float uRotationRate;
+uniform float uLowDetail;
 uniform vec3 uColor;
 uniform vec3 uHotColor;
 uniform float uOpacity;
@@ -55,24 +58,47 @@ uniform float uSurfaceRatio;
 varying vec3 vNormal;
 varying vec3 vViewDir;
 varying vec3 vLocalPos;
+
+#include <noise>
+
 void main() {
     float mu = clamp(abs(dot(normalize(vNormal), normalize(vViewDir))), 0.0, 1.0);
     // Projected height above the photosphere, normalized to the shell's outer edge.
     float projectedRadius = sqrt(max(0.0, 1.0 - mu * mu));
     float height = clamp((projectedRadius - uSurfaceRatio) / (1.0 - uSurfaceRatio), 0.0, 1.0);
-    // Coronal helmet-streamer radial structure (K-corona magnetic anisotropy)
-    vec3 dir = normalize(vLocalPos);
-    float theta = atan(dir.z, dir.x);
-    float phi = asin(clamp(dir.y, -1.0, 1.0));
-    float streamers = 0.62 + 0.38 * pow(0.5 + 0.5 * sin(theta * 8.0 + cos(phi * 4.0) * 2.0), 2.0);
-    streamers *= 0.85 + 0.15 * cos(phi * 6.0);
+
+    float streamerAmount = 1.0 - clamp(uLowDetail, 0.0, 1.0);
+    float streamers = 0.61;
+    float breath = 1.0;
+
+    if (streamerAmount > 0.001) {
+        // Coronal helmet-streamer radial structure (K-corona magnetic anisotropy) co-rotating at surface rate
+        vec3 dir = normalize(vLocalPos);
+        float rotAngle = uTime * uRotationRate;
+        float rc = cos(rotAngle);
+        float rs = sin(rotAngle);
+        vec3 rotDir = vec3(dir.x * rc + dir.z * rs, dir.y, -dir.x * rs + dir.z * rc);
+        float theta = length(rotDir.xz) > 1e-5 ? atan(rotDir.z, rotDir.x) : 0.0;
+        float phi = asin(clamp(rotDir.y, -1.0, 1.0));
+
+        float wobble = (noise_3d(rotDir * 3.5 + vec3(0.0, uTime * 0.12, uTime * 0.05)) - 0.5) * 1.4;
+        float fineWobble = (noise_3d(rotDir * 7.5 - vec3(uTime * 0.07, 0.0, uTime * 0.11)) - 0.5) * 0.6;
+        float wave = 0.5 + 0.5 * sin(theta * 8.0 + cos(phi * 4.0) * 2.0 + wobble + fineWobble);
+        float fullStreamers = 0.54 + 0.46 * (wave * wave);
+        fullStreamers *= 0.85 + 0.15 * cos(phi * 6.0 + wobble * 0.7);
+        fullStreamers *= 0.82 + 0.36 * noise_3d(rotDir * 2.2 + vec3(3.1, uTime * 0.06, -1.7));
+
+        streamers = mix(0.61, fullStreamers, streamerAmount);
+        breath = 1.0 + 0.10 * streamerAmount * sin(uTime * 0.75 + phi * 1.5);
+    }
+
     // AESTHETIC: not physics-derived, intentional optically thin profile, fading to zero.
     float glow = exp(-height * (7.0 - 3.0 * streamers)) * (1.0 - smoothstep(0.65, 1.0, height));
     // Optically thin continuum cue sampled from the stellar palette, not a coronal blackbody.
     vec3 col = mix(uColor, uHotColor, 0.75);
-    gl_FragColor = vec4(col * 1.2, glow * streamers * uOpacity * 0.09);
+    gl_FragColor = vec4(col * 1.2, glow * streamers * breath * uOpacity * 0.105);
 }
-`;
+`);
 
 
 
