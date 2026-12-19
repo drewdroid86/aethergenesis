@@ -19,6 +19,15 @@ import { DEFAULT_CONSTANTS } from '../../src/types/physics';
 import {
     parseShotParam, formatShotFilename, createShotHook, SHOT_MIN_STABLE_FRAMES,
 } from '../../src/utils/shotHook';
+import { DYNAMICS_RATE } from '../../src/constants/simulation';
+import { PHASES } from '../../src/core/constants';
+import {
+    computeStarFocusDistance,
+    computeDefaultStarCameraOffset,
+    snapCameraToTarget,
+} from '../../src/utils/hooks/useStarSelection';
+import { calculateRadarContacts } from '../../src/utils/navigationMath';
+import type { HeroStarSystem } from '../../src/rendering/systems/HeroStarSystem';
 
 const source = (path: string) => readFileSync(path, 'utf8');
 
@@ -187,7 +196,7 @@ test('F17: all shared-surface phases wire the temperature palette', () => {
     }
     const shader = source('src/shaders/starSurface.frag.glsl');
     assert.ok(shader.includes('uLimbDarkening * (1.0 - mu)'));
-    assert.ok(shader.includes('uHotColor * 1.65'));
+    assert.ok(shader.includes('uHotColor * 1.18'));
 });
 
 test('F17: display grade follows output conversion and never lifts the shadow', () => {
@@ -448,5 +457,145 @@ test('F17: Stage 1 corona glowFS animates with surface rate and phases wire all 
         assert.ok(code.includes('.uniforms.uTime.value = appTime'), `${coronaPhase}: updates corona uTime`);
         assert.ok(code.includes('.uniforms.uLowDetail.value = lowDetailVal'), `${coronaPhase}: updates corona uLowDetail`);
     }
+});
+
+test('F17: clean-load timescale defaults to slow orbital motion with steady cosmic age', () => {
+    assert.ok(DYNAMICS_RATE.orbital > 0 && DYNAMICS_RATE.orbital < DYNAMICS_RATE.cosmic);
+    assert.equal(DYNAMICS_RATE.orbital, 0.04);
+
+    // Over 60 real seconds in orbital mode, planets visibly advance (~2.4 yr) while cosmicAge stays steady.
+    const seconds = 60;
+    const dynYr = seconds * DYNAMICS_RATE.orbital;
+    const cosmicAgeAfter60s = 5.0 + (seconds * DYNAMICS_RATE.orbital) / 1e9;
+    assert.ok(dynYr >= 2.0, `Expected visible orbital progress after 60s, got ${dynYr} yr`);
+    assert.equal(cosmicAgeAfter60s.toFixed(2), '5.00', 'cosmicAge must not race in orbital mode');
+
+    const engineSrc = source('src/core/engine.ts');
+    assert.ok(engineSrc.includes("timeScale: TimeScaleMode = 'orbital';"));
+    assert.ok(engineSrc.includes('delta * DYNAMICS_RATE.orbital'));
+
+    const simSrc = source('src/utils/hooks/useSimulation.ts');
+    assert.ok(simSrc.includes("useState<TimeScaleMode>('orbital')"));
+
+    const keysSrc = source('src/utils/hooks/useKeyboardShortcuts.ts');
+    assert.ok(keysSrc.includes("prev === 'orbital' ? 'cosmic' : prev === 'cosmic' ? 'realtime' : 'orbital'"));
+});
+
+test('F17: clean-load framing, Focus-3x, Reset, and star tracking keep hero star centered', () => {
+    const sol = {
+        phase: PHASES.MAIN_SEQUENCE,
+        baseRadius: 0.8,
+        currentRadius: 1.0,
+        position: new THREE.Vector3(0, 0, 0),
+        blackHoleFocusOffset: () => null,
+    } as unknown as HeroStarSystem;
+    const giant = {
+        phase: PHASES.RED_GIANT,
+        baseRadius: 0.8,
+        currentRadius: 50,
+        position: new THREE.Vector3(10, 0, -5),
+        blackHoleFocusOffset: () => null,
+    } as unknown as HeroStarSystem;
+
+    near(computeStarFocusDistance(sol), 6.0, 1e-9, 'solar focus distance');
+    assert.ok(computeStarFocusDistance(giant) > 100, 'red giant focus stays outside expanded envelope');
+
+    const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 8000);
+    const defaultOffset = computeDefaultStarCameraOffset(sol, cam);
+    near(defaultOffset.length(), 6.0, 1e-6, 'default offset length matches focus distance');
+    assert.ok(defaultOffset.y > 0, 'default offset elevates above ecliptic');
+
+    const dampingDuringUpdates: boolean[] = [];
+    const fakeControls = {
+        enableDamping: true,
+        target: new THREE.Vector3(999, -200, 450),
+        update() {
+            dampingDuringUpdates.push(this.enableDamping);
+        },
+    } as any;
+
+    // Focus 3 times in a row from lost/panned positions.
+    for (const lostPos of [
+        new THREE.Vector3(400, 120, -300),
+        new THREE.Vector3(-250, -80, 190),
+        new THREE.Vector3(0, 500, 0),
+    ]) {
+        cam.position.copy(lostPos);
+        fakeControls.target.copy(lostPos).add(new THREE.Vector3(50, 0, 50));
+        snapCameraToTarget(cam, fakeControls, sol.position, defaultOffset);
+        assert.equal(fakeControls.enableDamping, true, 'damping restored after snap');
+        near(fakeControls.target.distanceTo(sol.position), 0, 1e-9, 'target locked on star');
+        near(cam.position.distanceTo(sol.position), 6.0, 1e-6, 'camera at framed distance');
+        assert.ok(cam.position.toArray().every(Number.isFinite), 'camera coordinates finite');
+    }
+    assert.deepEqual(dampingDuringUpdates, [false, false, false], 'damping disabled during every snap to clear inertia');
+
+    const selectionSrc = source('src/utils/hooks/useStarSelection.ts');
+    assert.ok(selectionSrc.includes('selectedStarRef.current ?? engine?.heroStars[0] ?? null'));
+    const keysSrc = source('src/utils/hooks/useKeyboardShortcuts.ts');
+    assert.ok(keysSrc.includes('resetCamera();'), '[R] shortcut routes through resetCamera');
+    const simSrc = source('src/utils/hooks/useSimulation.ts');
+    assert.ok(simSrc.includes('controls.saveState()'), 'clean load saves framed hero star state');
+    assert.ok(simSrc.includes('engine.camera.position.add(_trackDelta)'), 'camera tracks moving focus star');
+    assert.ok(simSrc.includes('controls.target.add(_trackDelta)'), 'controls target tracks moving focus star');
+    assert.ok(simSrc.includes('engine.selectedStar = initialHero;'), 'clean load selects heroStars[0] on engine');
+    assert.ok(simSrc.includes('setSelectedStar(initialHero);'), 'clean load selects heroStars[0] in React state');
+    const engineSrc = source('src/core/engine.ts');
+    assert.ok(engineSrc.includes('if (this.heroStars.length === 0)'), 'heroStars[0] anchored at origin');
+    assert.ok(engineSrc.includes('star.position.set(0, 0, 0)'), 'heroStars[0] placed at origin');
+});
+
+test('F17: exposure, bloom, photosphere HDR, corona, and diffraction prevent white blowout', () => {
+    const engineSrc = source('src/core/engine.ts');
+    const expMatch = engineSrc.match(/toneMappingExposure\s*=\s*([0-9.]+)/);
+    assert.ok(expMatch && Number(expMatch[1]) < 1.0, 'default exposure pulled below 1.0');
+
+    const pipelineSrc = source('src/rendering/pipeline.ts');
+    const threshMatch = pipelineSrc.match(/_bloomThreshold\s*=\s*([0-9.]+)/);
+    const strengthMatch = pipelineSrc.match(/_bloomStrength\s*=\s*([0-9.]+)/);
+    const radiusMatch = pipelineSrc.match(/_bloomRadius\s*=\s*([0-9.]+)/);
+    assert.ok(threshMatch && Number(threshMatch[1]) > 1.0, 'bloom threshold raised above 1.0');
+    assert.ok(strengthMatch && Number(strengthMatch[1]) <= 0.35, 'bloom strength pulled back');
+    assert.ok(radiusMatch && Number(radiusMatch[1]) <= 0.18, 'bloom radius tightened');
+
+    const surface = source('src/shaders/starSurface.frag.glsl');
+    assert.ok(surface.includes('uHotColor * 1.18'));
+    assert.ok(surface.includes('uCoolColor * 0.22'));
+
+    const stellar = source('src/rendering/shaders/stellar.ts');
+    assert.ok(stellar.includes('0.065'));
+    assert.ok(stellar.includes('col * 0.95'));
+
+    const ms = source('src/simulation/phases/MainSequencePhase.ts');
+    assert.ok(ms.includes('opacity * 0.04'));
+});
+
+test('F17: tactical radar default range (500) detects galaxy stars and keeps nearest 24', () => {
+    const cam = new THREE.PerspectiveCamera();
+    cam.position.set(0, 0, 0);
+    cam.lookAt(0, 0, -1);
+    cam.updateMatrixWorld();
+
+    const stars: HeroStarSystem[] = [];
+    for (let i = 0; i < 30; i++) {
+        const dist = i < 5 ? 420 + i * 5 : 120 + i * 8;
+        stars.push({
+            position: new THREE.Vector3(dist, 0, 0),
+            currentTemp: 5778,
+            physicsId: `star-${i}`,
+            visible: true,
+            t: 0.5,
+        } as unknown as HeroStarSystem);
+    }
+
+    const contacts = calculateRadarContacts(cam, stars, null);
+    assert.equal(contacts.length, 24, 'capped at 24 nearest contacts');
+    assert.ok(contacts[0].distance < contacts[contacts.length - 1].distance, 'sorted nearest-first');
+    assert.equal(contacts[0].id, 'star-5', 'nearest star at 160 units ranks first despite array order');
+
+    const deckSrc = source('src/ui/navigation/NavigationDeck.tsx');
+    assert.ok(deckSrc.includes('useState(500)'), 'NavigationDeck defaults radar range to 500');
+    const radarSrc = source('src/ui/navigation/TacticalRadar.tsx');
+    assert.ok(radarSrc.includes('rangeAU = 500'), 'TacticalRadar defaults rangeAU to 500');
 });
 

@@ -8,8 +8,8 @@ import { detectPerformanceTier, getNumStarsForTier } from '../utils/performance'
 import { Pipeline } from '../rendering/pipeline';
 import { createStellarState, StellarState, StellarPhase, PhaseTransitionEvent, computeMainSequenceLifetime } from '../simulation/StellarPhysics';
 import { PHASES, STELLAR_CONSTANTS } from './constants';
-import { DYNAMICS_RATE } from '../constants/simulation';
-import { PlanetarySystemQueue } from '../rendering/systems/PlanetarySystem';
+import { DYNAMICS_RATE, type TimeScaleMode } from '../constants/simulation';
+import { PlanetarySystem, PlanetarySystemQueue } from '../rendering/systems/PlanetarySystem';
 import type { BodyRosterEntry } from '../rendering/systems/PlanetarySystem';
 import { actionLog } from '../simulation/ActionLog';
 import { setStellarAge } from '../simulation/stellarAge';
@@ -56,7 +56,7 @@ export class Engine {
     dynamicsTimeYears: number = 0;
     /** Optional temporary dynamics rate override (e.g. staged encounter slow-motion), yr/s. */
     dynamicsRateOverride: number | null = null;
-    timeScale: 'cosmic' | 'realtime' = 'cosmic';
+    timeScale: TimeScaleMode = 'orbital';
     nbodyBuffer: Float32Array | null = null;
     /**
      * Latest stable-id roster from the n-body worker (worker buffer order),
@@ -102,7 +102,12 @@ export class Engine {
                 if (dynDeltaYr > 0) this.onDynamicsAdvance?.(dynDeltaYr);
             }
             if (!this.isPaused && this.isPlayingCosmic && !this.isGlobalScrubbing) {
-                const elapsedYears = this.timeScale === 'cosmic' ? delta * 200000000 : delta / 31557600;
+                const elapsedYears =
+                    this.timeScale === 'cosmic'
+                        ? delta * 200000000
+                        : this.timeScale === 'orbital'
+                            ? delta * DYNAMICS_RATE.orbital
+                            : delta / 31557600;
                 this.simulatedTimeYears += elapsedYears;
                 this.cosmicAge += elapsedYears / 1e9;
                 if (this.cosmicAge > 14) {
@@ -226,7 +231,7 @@ export class Engine {
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // BOLT: Clamp to 2 for performance
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        this.renderer.toneMappingExposure = 1.2;
+        this.renderer.toneMappingExposure = 0.88;
         this.renderer.shadowMap.enabled = false;
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         this.scene.background = new THREE.Color(0x050510);
@@ -317,6 +322,8 @@ export class Engine {
         
         const initialPhysics = { ...DEFAULT_CONSTANTS };
         this.setHeroStarCount(getNumStarsForTier(detectPerformanceTier()), initialPhysics);
+        this.camera.position.set(0, 2.04, 5.64);
+        this.camera.lookAt(0, 0, 0);
     }
 
     createHeroStars(count: number, physicsConstants: PhysicsConstants) {
@@ -350,22 +357,47 @@ export class Engine {
             star.onRecycle = (s) => {
                 this.onStarRecycled?.(s);
             };
-            let _u1 = Math.max(1e-9, Math.random());
-            const _u2 = Math.random();
-            const _u3 = Math.max(1e-9, Math.random());
-            const _u4 = Math.random();
-            let _mag1 = Math.sqrt(-2.0 * Math.log(_u1)) * 700;
-            // Rejection sample so no star spawns outside the world radius.
-            for (let _attempt = 0; _attempt < 10 && _mag1 > MAX_WORLD_RADIUS; _attempt++) {
-                _u1 = Math.max(1e-9, Math.random());
-                _mag1 = Math.sqrt(-2.0 * Math.log(_u1)) * 700;
+            if (this.heroStars.length === 0) {
+                star.applyPreset(
+                    {
+                        name: 'Sol',
+                        spectral_class: 'G2V',
+                        mass_solar: 1.0,
+                        luminosity_solar: 1.0,
+                        temperature_K: 5778,
+                        radius_solar: 1.0,
+                        age_gyr: 4.6,
+                        phase: PHASES.MAIN_SEQUENCE,
+                    },
+                    this.renderer,
+                    this.cosmicAge,
+                    physicsConstants
+                );
+                PlanetarySystemQueue.cancelCreation(star);
+                star.planetarySystem = new PlanetarySystem(star, this.renderer);
+                star.position.set(0, 0, 0);
+                star.velocity.set(0, 0, 0);
+            } else {
+                let _u1 = Math.max(1e-9, Math.random());
+                const _u2 = Math.random();
+                const _u3 = Math.max(1e-9, Math.random());
+                const _u4 = Math.random();
+                let _mag1 = Math.sqrt(-2.0 * Math.log(_u1)) * 700;
+                // Rejection sample so no star spawns outside the world radius.
+                for (let _attempt = 0; _attempt < 10 && _mag1 > MAX_WORLD_RADIUS; _attempt++) {
+                    _u1 = Math.max(1e-9, Math.random());
+                    _mag1 = Math.sqrt(-2.0 * Math.log(_u1)) * 700;
+                }
+                if (_mag1 < 30) {
+                    _mag1 = 30 + Math.random() * 60;
+                }
+                const _mag2 = Math.sqrt(-2.0 * Math.log(_u3)) * 700;
+                star.position.set(
+                    _mag1 * Math.cos(2 * Math.PI * _u2),
+                    _mag2 * Math.sin(2 * Math.PI * _u4) * 0.3,
+                    _mag1 * Math.sin(2 * Math.PI * _u2)
+                );
             }
-            const _mag2 = Math.sqrt(-2.0 * Math.log(_u3)) * 700;
-            star.position.set(
-                _mag1 * Math.cos(2 * Math.PI * _u2),
-                _mag2 * Math.sin(2 * Math.PI * _u4) * 0.3,
-                _mag1 * Math.sin(2 * Math.PI * _u2)
-            );
             this.scene.add(star);
             this.heroStars.push(star);
         }

@@ -180,7 +180,7 @@ export function calculateRadarContacts(
     camera: THREE.PerspectiveCamera,
     stars: HeroStarSystem[],
     selectedStar: HeroStarSystem | null,
-    maxRadarRangeAU: number = 100,
+    maxRadarRangeAU: number = 500,
     activeStarCount?: number
 ): RadarContact[] {
     const contacts: RadarContact[] = [];
@@ -235,11 +235,15 @@ export function calculateRadarContacts(
             isSelected: star === selectedStar,
             isHostStar: i === 0
         });
-
-        if (contacts.length >= 24) break;
     }
 
-    return contacts;
+    // Prefer selectedStar first if outside range, otherwise nearest 24 contacts.
+    contacts.sort((a, b) => {
+        if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+        return a.distance - b.distance;
+    });
+
+    return contacts.slice(0, 24);
 }
 
 /**

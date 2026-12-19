@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { RadarContact } from '../../types/navigation';
 import { audioEngine } from '../../audio/AudioEngine';
 import { Compass } from 'lucide-react';
@@ -25,10 +25,14 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = ({
     contacts,
     selectedTargetName: _selectedTargetName,
     onSelectContact,
-    rangeAU = 100,
+    rangeAU = 500,
     onRangeChange
 }) => {
     const [currentRange, setCurrentRange] = useState(rangeAU);
+
+    useEffect(() => {
+        setCurrentRange(rangeAU);
+    }, [rangeAU]);
 
     const toggleRange = () => {
         audioEngine.playUiClick();

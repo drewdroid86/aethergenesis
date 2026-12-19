@@ -36,9 +36,9 @@ export class Pipeline {
     // Resting bloom. updateLensing tightens this while a black hole is in front
     // so the photon ring and disk don't bloom into a soft blob.
     // AESTHETIC: not physics-derived, intentional restrained stellar halo.
-    private _bloomStrength = 0.65;
-    private _bloomRadius = 0.25;
-    private _bloomThreshold = 1.0;
+    private _bloomStrength = 0.28;
+    private _bloomRadius = 0.14;
+    private _bloomThreshold = 1.18;
 
     constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
         this.composer = new EffectComposer(renderer);

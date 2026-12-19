@@ -5,7 +5,7 @@ import { Engine } from '../../core/engine';
 import { HeroStarSystem } from '../../rendering/systems/HeroStarSystem';
 import { NebulaSystem } from '../../rendering/systems/NebulaSystem';
 import { PHASES, STELLAR_CONSTANTS } from '../../core/constants';
-import { ENCOUNTER_DYNAMICS_RATE } from '../../constants/simulation';
+import { ENCOUNTER_DYNAMICS_RATE, type TimeScaleMode } from '../../constants/simulation';
 import { PhysicsConstants, DEFAULT_CONSTANTS } from '../../types/physics';
 import { getNumStarsForTier, PerformanceTier } from '../../utils/performance';
 import { OrbitalBody, buildWorkerBodiesFromOrbits, keplerianToCartesian } from '../../simulation/OrbitalMechanics';
@@ -20,7 +20,12 @@ import { createShotHook } from '../shotHook';
 import { useWebSocket } from './useWebSocket';
 import { useCosmicAge } from './useCosmicAge';
 import { usePerformanceAutoTuning } from './usePerformanceAutoTuning';
-import { useStarSelection } from './useStarSelection';
+import {
+    useStarSelection,
+    computeStarFocusDistance,
+    computeDefaultStarCameraOffset,
+    snapCameraToTarget,
+} from './useStarSelection';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
 let workerGeneration = 0;
@@ -141,7 +146,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
     }, [physics]);
 
     // Cosmic Age & Time Scale State
-    const [timeScale, setTimeScale] = useState<'cosmic' | 'realtime'>('cosmic');
+    const [timeScale, setTimeScale] = useState<TimeScaleMode>('orbital');
     const timeScaleRef = useRef(timeScale);
     const encounterStarRef = useRef<HeroStarSystem | null>(null);
     useEffect(() => { 
@@ -540,7 +545,8 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         setPhysics,
         controlsRef,
         engineRef,
-        centerOnStar
+        centerOnStar,
+        resetCamera
     });
 
     // Universe Seed Logic
@@ -607,6 +613,15 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             controls.maxDistance = 2500;
             controls.minDistance = 2;
             controlsRef.current = controls;
+
+            const initialHero = engine.heroStars[0];
+            if (initialHero) {
+                engine.selectedStar = initialHero;
+                setSelectedStar(initialHero);
+                const initialOffset = computeDefaultStarCameraOffset(initialHero, engine.camera);
+                snapCameraToTarget(engine.camera, controls, initialHero.position.clone(), initialOffset);
+                controls.saveState();
+            }
 
             if (!nbodyWorkerRef.current) {
                 const worker = new Worker(new URL('../../simulation/nbodyWorker.ts', import.meta.url), { type: 'module' });
@@ -770,13 +785,11 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                     const targetPos = system.position.clone();
                     const bhOffset = system.blackHoleFocusOffset(engine.camera);
                     const diff = engine.camera.position.clone().sub(controls.target);
+                    const focusDist = computeStarFocusDistance(system);
                     const camOffset = bhOffset
                         ? bhOffset
-                        : diff.lengthSq() > 1e-6
-                            ? diff.normalize().multiplyScalar(40)
-                            : new THREE.Vector3(0, 0, 40);
-                    engine.camera.position.copy(targetPos).add(camOffset);
-                    controls.target.copy(targetPos);
+                        : (diff.lengthSq() > 1e-6 ? diff : new THREE.Vector3(0, 0, 40)).normalize().multiplyScalar(focusDist);
+                    snapCameraToTarget(engine.camera, controls, targetPos, camOffset);
                 } else {
                     // Empty-space tap → spawn a live n-body body (Phase B).
                     // Primary: intersect the tap ray with the ecliptic (y=0)
@@ -848,6 +861,10 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                 5: 'remnant'
             };
             let lastDestructionKey = '';
+            let lastTrackedStar: HeroStarSystem | null = engine.heroStars[0] ?? null;
+            const lastTrackedPos = new THREE.Vector3();
+            if (lastTrackedStar) lastTrackedPos.copy(lastTrackedStar.position);
+            const _trackDelta = new THREE.Vector3();
             const shotHook = typeof window !== 'undefined' ? createShotHook(window.location.search) : null;
 
             coordinator.onTick = (cosmicAgeVal, delta) => {
@@ -906,6 +923,21 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                             && engine.camera.position.distanceToSquared(focus.position) < 18 * 18;
                         nebulaSystemRef.current.setFocusDim(bhFramed ? 1 : 0);
                         nebulaSystemRef.current.update(delta, engine.appTime);
+                    }
+
+                    const tracked = selectedStarRef.current ?? engine.heroStars[0] ?? null;
+                    if (tracked) {
+                        if (tracked === lastTrackedStar) {
+                            _trackDelta.subVectors(tracked.position, lastTrackedPos);
+                            if (_trackDelta.lengthSq() > 0) {
+                                engine.camera.position.add(_trackDelta);
+                                controls.target.add(_trackDelta);
+                            }
+                        }
+                        lastTrackedStar = tracked;
+                        lastTrackedPos.copy(tracked.position);
+                    } else {
+                        lastTrackedStar = null;
                     }
 
                     controls.update();
