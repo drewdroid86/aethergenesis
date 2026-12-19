@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Activity, Check, Copy, Crosshair, Navigation, Pause, Play, Plus, Search, Volume2, VolumeX } from 'lucide-react';
 import { audioEngine } from '../audio/AudioEngine';
-import { DYNAMICS_RATE } from '../constants/simulation';
+import { DYNAMICS_RATE, type TimeScaleMode } from '../constants/simulation';
 
 export interface HudProps {
     uiRefs: {
@@ -57,14 +57,14 @@ export interface HudProps {
         resetDiagnostics?: () => void;
     };
     currentSeed: string;
-    timeScale?: 'cosmic' | 'realtime';
-    setTimeScale?: (scale: 'cosmic' | 'realtime') => void;
+    timeScale?: TimeScaleMode;
+    setTimeScale?: (scale: TimeScaleMode) => void;
     onOpenCatalog?: () => void;
 }
 
 export const Hud: React.FC<HudProps> = ({ 
     uiRefs, 
-    timeScale = 'cosmic',
+    timeScale = 'orbital',
     performance,
     currentSeed,
 }) => {
@@ -401,8 +401,8 @@ export interface CosmicAgeCardProps {
     cosmicAge: number;
     isPlayingCosmic: boolean;
     setIsPlayingCosmic: (playing: boolean) => void;
-    timeScale: 'cosmic' | 'realtime';
-    setTimeScale: (scale: 'cosmic' | 'realtime') => void;
+    timeScale: TimeScaleMode;
+    setTimeScale: (scale: TimeScaleMode) => void;
     onGlobalScrubStart: (e: React.PointerEvent) => void;
     onGlobalScrubMove: (e: React.PointerEvent) => void;
     onGlobalScrubEnd: () => void;
@@ -502,7 +502,7 @@ export const CosmicAgeCard: React.FC<CosmicAgeCardProps> = ({
             <div className="w-full min-w-0 px-4 py-3 sm:px-6 lg:px-8 sm:py-4 bg-[rgba(8,8,20,0.6)] backdrop-blur-2xl border border-[rgba(126,184,255,0.2)] rounded-2xl flex flex-col items-center group pointer-events-auto">
                 <div className="flex flex-wrap justify-between w-full items-center gap-2 mb-3">
                     <span className="text-[9px] uppercase tracking-widest text-[#7EB8FF] truncate">
-                        Stellar Age (Gyr) <span className="text-white/50 ml-1.5">· Orbital {timeScale === 'cosmic' ? `×${DYNAMICS_RATE.cosmic} yr/s` : '1×'}</span> <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity ml-2 text-[8px] text-[#C084FC] hidden sm:inline">[Arrows to Seek]</span>
+                        Stellar Age (Gyr) <span className="text-white/50 ml-1.5">· Orbital {timeScale === 'cosmic' ? `×${DYNAMICS_RATE.cosmic} yr/s` : timeScale === 'orbital' ? `×${DYNAMICS_RATE.orbital} yr/s` : '1×'}</span> <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity ml-2 text-[8px] text-[#C084FC] hidden sm:inline">[Arrows to Seek]</span>
                     </span>
                     <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0 max-w-full">
                         <div
@@ -514,6 +514,19 @@ export const CosmicAgeCard: React.FC<CosmicAgeCardProps> = ({
                             <span className="absolute -top-6 left-1/2 -translate-x-1/2 text-[10px] text-[#C084FC] opacity-0 group-hover/timescale:opacity-100 group-focus-within/timescale:opacity-100 transition-opacity whitespace-nowrap">
                                 [T] Scale
                             </span>
+                            <button 
+                                onClick={() => {
+                                    audioEngine.playUiClick();
+                                    setTimeScale('orbital');
+                                }}
+                                className={`px-3 py-1 text-[9px] uppercase tracking-wider rounded-full transition-colors focus-visible:ring-1 focus-visible:ring-[#7EB8FF] outline-none ${timeScale === 'orbital' ? 'bg-[#7EB8FF]/20 text-[#7EB8FF]' : 'text-white/40 hover:text-white'}`}
+                                title="Slow orbital motion (steady cosmic age)"
+                                role="radio"
+                                aria-checked={timeScale === 'orbital'}
+                                aria-label="Orbital timescale: slow planetary motion with steady cosmic age"
+                            >
+                                Orbital
+                            </button>
                             <button 
                                 onClick={() => {
                                     audioEngine.playUiClick();

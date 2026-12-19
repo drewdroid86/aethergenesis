@@ -68,7 +68,7 @@ chrome = spawn(process.env.CHROME_PATH || '/usr/bin/chromium', ['--headless', '-
       const camera = new THREE.PerspectiveCamera(42, 960/640, 0.1, 1000);
       camera.position.set(0, 0, 4.6); camera.lookAt(0,0,0); camera.updateMatrixWorld();
       const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
-      renderer.info.autoReset = false; renderer.setSize(960,640); renderer.setPixelRatio(1); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.2; renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.info.autoReset = false; renderer.setSize(960,640); renderer.setPixelRatio(1); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.88; renderer.outputColorSpace = THREE.SRGBColorSpace;
       document.body.appendChild(renderer.domElement);
       const shaderErrors = []; renderer.debug.onShaderError = (gl, program) => shaderErrors.push(gl.getProgramInfoLog(program));
       const name = ${JSON.stringify(name)};

@@ -209,7 +209,7 @@ export class MainSequencePhase implements PhaseComponent {
         });
         this.diffractionMat.name = 'MainSequenceDiffractionMaterial';
         this.diffractionMat.customProgramCacheKey = () => 'main_sequence_diffraction_material';
-        this.diffractionMesh = new THREE.Mesh(new THREE.PlaneGeometry(this.baseRadius * 12.0, this.baseRadius * 12.0), this.diffractionMat);
+        this.diffractionMesh = new THREE.Mesh(new THREE.PlaneGeometry(this.baseRadius * 6.0, this.baseRadius * 6.0), this.diffractionMat);
         this.diffractionMesh.renderOrder = 1;
         this.mainSeqGroup.add(this.diffractionMesh);
         
@@ -296,7 +296,7 @@ export class MainSequencePhase implements PhaseComponent {
             this._coronaMat.uniforms.uOpacity.value = opacity;
         }
         if (this.diffractionMat) {
-            this.diffractionMat.uniforms.uOpacity.value = opacity * 0.12;
+            this.diffractionMat.uniforms.uOpacity.value = opacity * 0.04;
         }
     }
 

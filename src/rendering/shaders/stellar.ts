@@ -93,10 +93,10 @@ void main() {
     }
 
     // AESTHETIC: not physics-derived, intentional optically thin profile, fading to zero.
-    float glow = exp(-height * (7.0 - 3.0 * streamers)) * (1.0 - smoothstep(0.65, 1.0, height));
+    float glow = exp(-height * (9.0 - 3.0 * streamers)) * (1.0 - smoothstep(0.55, 1.0, height));
     // Optically thin continuum cue sampled from the stellar palette, not a coronal blackbody.
     vec3 col = mix(uColor, uHotColor, 0.75);
-    gl_FragColor = vec4(col * 1.2, glow * streamers * breath * uOpacity * 0.105);
+    gl_FragColor = vec4(col * 0.95, glow * streamers * breath * uOpacity * 0.065);
 }
 `);
 

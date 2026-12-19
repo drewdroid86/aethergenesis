@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Engine } from '../../core/engine';
 import { HeroStarSystem } from '../../rendering/systems/HeroStarSystem';
 import { PhysicsConstants, DEFAULT_CONSTANTS } from '../../types/physics';
+import type { TimeScaleMode } from '../../constants/simulation';
 
 interface UseKeyboardShortcutsProps {
     selectedStarRef: React.MutableRefObject<HeroStarSystem | null>;
@@ -10,11 +11,12 @@ interface UseKeyboardShortcutsProps {
     setIsPlayingCosmic: React.Dispatch<React.SetStateAction<boolean>>;
     setIsPaused: React.Dispatch<React.SetStateAction<boolean>>;
     setIsConstantsOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    setTimeScale: React.Dispatch<React.SetStateAction<'cosmic' | 'realtime'>>;
+    setTimeScale: React.Dispatch<React.SetStateAction<TimeScaleMode>>;
     setPhysics: React.Dispatch<React.SetStateAction<PhysicsConstants>>;
     controlsRef: React.MutableRefObject<OrbitControls | null>;
     engineRef: React.MutableRefObject<Engine | null>;
     centerOnStar: () => void;
+    resetCamera: () => void;
 }
 
 export function useKeyboardShortcuts({
@@ -27,7 +29,8 @@ export function useKeyboardShortcuts({
     setPhysics,
     controlsRef,
     engineRef,
-    centerOnStar
+    centerOnStar,
+    resetCamera
 }: UseKeyboardShortcutsProps) {
     useEffect(() => {
         const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -64,7 +67,7 @@ export function useKeyboardShortcuts({
                 case 'r':
                 case 'R':
                     e.preventDefault();
-                    controlsRef.current?.reset();
+                    resetCamera();
                     break;
                 case 'f':
                 case 'F':
@@ -79,7 +82,7 @@ export function useKeyboardShortcuts({
                 case 't':
                 case 'T':
                     e.preventDefault();
-                    setTimeScale(prev => prev === 'cosmic' ? 'realtime' : 'cosmic');
+                    setTimeScale(prev => prev === 'orbital' ? 'cosmic' : prev === 'cosmic' ? 'realtime' : 'orbital');
                     break;
             }
         };
@@ -98,6 +101,7 @@ export function useKeyboardShortcuts({
         setPhysics,
         controlsRef,
         engineRef,
-        centerOnStar
+        centerOnStar,
+        resetCamera
     ]);
 }

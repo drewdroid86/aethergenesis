@@ -104,12 +104,12 @@ void main() {
 
     // Temperature-sampled convection palette: no fixed warm-white tint on hot stars.
     // AESTHETIC: not physics-derived, intentional HDR contrast for controlled bloom.
-    vec3 hotCoreColor = uHotColor * 1.65;
-    vec3 coolLaneColor = uCoolColor * 0.32;
+    vec3 hotCoreColor = uHotColor * 1.18;
+    vec3 coolLaneColor = uCoolColor * 0.22;
     vec3 baseCol = mix(coolLaneColor, hotCoreColor, smoothstep(0.20, 0.82, noiseVal));
 
     // Add bright magnetic faculae filaments
-    baseCol += uHotColor * faculaeBoost * 0.65;
+    baseCol += uHotColor * faculaeBoost * 0.35;
 
     // Apply sunspot penumbra and deep umbra darkening
     vec3 penumbraCol = uCoolColor * 0.22;
@@ -123,7 +123,7 @@ void main() {
 
     // Subtle chromospheric spicule emission ring at extreme grazing limb
     float spiculeRim = pow(max(1e-5, 1.0 - mu), 4.5) * (0.6 + 0.4 * n2);
-    finalColor += uColor * spiculeRim * 0.12;
+    finalColor += uColor * spiculeRim * 0.10;
 
     gl_FragColor = vec4(finalColor, uOpacity);
 }

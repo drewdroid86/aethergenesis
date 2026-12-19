@@ -73,7 +73,7 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
 }) => {
     const [waypoint, setWaypoint] = useState<TargetWaypoint | null>(null);
     const [contacts, setContacts] = useState<RadarContact[]>([]);
-    const [radarRange, setRadarRange] = useState(100);
+    const [radarRange, setRadarRange] = useState(500);
     const [boresightTarget, setBoresightTarget] = useState<BoresightTarget | null>(null);
     const [nearestStarInfo, setNearestStarInfo] = useState({ name: 'Sol', distance: '0.00 AU' });
     const [cameraDistanceUnits, setCameraDistanceUnits] = useState(10);
@@ -493,7 +493,7 @@ export const TacticalFlightDeck: React.FC<TacticalFlightDeckProps> = ({
 
     const [internalWaypoint, setInternalWaypoint] = useState<TargetWaypoint | null>(null);
     const [internalContacts, setInternalContacts] = useState<RadarContact[]>([]);
-    const [internalRadarRange, setInternalRadarRange] = useState(100);
+    const [internalRadarRange, setInternalRadarRange] = useState(500);
     const [internalDistanceUnits, setInternalDistanceUnits] = useState(10);
     const [internalTargetName, setInternalTargetName] = useState('Sol');
 
