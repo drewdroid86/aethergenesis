@@ -26,16 +26,23 @@ export function normalizeOrigin(raw: string | undefined): string | null {
 /**
  * Builds the deduplicated list of allowed HTTP/WebSocket origins from environment variables.
  * Automatically includes Render's built-in RENDER_EXTERNAL_URL alongside APP_URL and ALLOWED_ORIGINS.
+ * Falls back to DEFAULT_DEV_ORIGINS only outside production (NODE_ENV !== 'production') so
+ * production CORS, CSP, and WebSocket checks fail closed instead of allowlisting localhost.
  */
 export function buildAllowedOrigins(env: {
     ALLOWED_ORIGINS?: string;
     APP_URL?: string;
     RENDER_EXTERNAL_URL?: string;
+    NODE_ENV?: string;
 }): string[] {
-    const rawList = (env.ALLOWED_ORIGINS || DEFAULT_DEV_ORIGINS.join(','))
+    const isProduction = env.NODE_ENV === 'production';
+    const explicitList = (env.ALLOWED_ORIGINS || '')
         .split(',')
         .map(o => o.trim())
         .filter(Boolean);
+    const rawList = explicitList.length > 0
+        ? explicitList
+        : (isProduction ? [] : DEFAULT_DEV_ORIGINS);
 
     const origins: string[] = [];
     const add = (candidate: string | undefined) => {
