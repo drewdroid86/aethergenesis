@@ -688,16 +688,15 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                     console.error('[NBodyWorker] Uncaught error:', err);
                 };
 
-                // M3: INIT with an EMPTY roster (bodies: [] below). The old
-                // hardcoded demo bodies (earth/jupiter/halley) matched no star:
-                // until the first click the focus star drew its own planets at
-                // the demo positions and the orbit rings baked once from the
-                // demo radii. The coordinator tolerates empty buffers
-                // (zero-iteration loops) and PlanetarySystem falls back to
-                // procedural orbits, so the focus star renders its OWN orbits
-                // until the first re-key. Gravity seed: the no-selection
-                // fallback star's current mass (irrelevant with zero bodies,
-                // but correct for any pre-click spawn).
+                // M3: INIT with an EMPTY roster (bodies: [] below) so no
+                // hardcoded demo bodies (earth/jupiter/halley) leak into the
+                // simulation. Because clean load selects heroStars[0] and
+                // PlanetarySystem treats any non-null worker buffer (including
+                // Float32Array(0)) as authoritative (isBufferDriven = buffer != null),
+                // immediately re-key initialHero through the shared helper below
+                // so its planets, orbit lines, and astrobiology telemetry populate
+                // on frame 1. Gravity seed: the no-selection fallback star's
+                // current mass (also accurate for any pre-rekey state).
                 const hero0Mass = engine.heroStars[0]?.currentMass ?? engine.heroStars[0]?.mass;
                 const centralMass = typeof hero0Mass === 'number' && Number.isFinite(hero0Mass) && hero0Mass > 0 ? hero0Mass : 1.0;
                 lastSyncedWorkerMassRef.current = centralMass;
@@ -713,6 +712,11 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                         seq: nextRosterSeq()
                     }
                 });
+
+                if (initialHero) {
+                    invalidateNBodySnapshot();
+                    rekeyNBodyForStar(initialHero, engine.renderer, worker);
+                }
 
                 engine.onDynamicsAdvance = (dtYr) =>
                     worker.postMessage({ type: 'ADVANCE', payload: { dt_yr: dtYr } });
@@ -1006,6 +1010,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                     nbodyWorkerRef.current.terminate();
                     nbodyWorkerRef.current = null;
                 }
+                nbodyBufferRef.current = null;
 
                 if (controlsRef.current) {
                     controlsRef.current.dispose();
