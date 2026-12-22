@@ -10,6 +10,11 @@ import { mulberry32 } from '../../physics/math';
 // TODO: Expand seeded determinism across all visual phases when star/universe seeds are propagated to phase inits.
 export const DEFAULT_SUPERNOVA_SEED = 4242;
 
+// AESTHETIC: not physics-derived, intentional planetary-nebula narrowband palette
+// ([O III] 500.7 nm inner shell + H-alpha 656.3 nm outer ejecta fringe).
+export const LOW_MASS_SHELL_OIII_COLOR = new THREE.Color(0.35, 0.85, 0.72);
+export const LOW_MASS_EJECTA_HALPHA_COLOR = new THREE.Color(0.85, 0.35, 0.42);
+
 export class SupernovaPhase implements PhaseComponent {
     public supernovaGroup!: THREE.Group;
     public coreFlashMesh!: THREE.Mesh;
@@ -211,11 +216,11 @@ export class SupernovaPhase implements PhaseComponent {
             const shellMat = this.snRing.material as THREE.ShaderMaterial;
             shellMat.uniforms.uOpacity.value = 0.5 * fade;
             shellMat.uniforms.uExp.value = normT;
-            shellMat.uniforms.uColor.value.setHex(0x00ffaa);
+            shellMat.uniforms.uColor.value.copy(LOW_MASS_SHELL_OIII_COLOR);
             
             this.ejectaMesh.visible = true;
             this.ejectaMat.uniforms.uExp.value = normT * STELLAR_CONSTANTS.VISUALS.SUPERNOVA_EJECTA_EXP_SPEED * (physics.strongForce || 1.0);
-            this.ejectaMat.uniforms.uColor.value.setHex(0x00ffaa);
+            this.ejectaMat.uniforms.uColor.value.copy(LOW_MASS_EJECTA_HALPHA_COLOR);
             if (this.ejectaMat.uniforms.uOpacity) this.ejectaMat.uniforms.uOpacity.value = 0.5 * fade;
 
             this.coreFlashMesh.scale.setScalar(this.baseRadius * (1.0 - normT * 0.8));

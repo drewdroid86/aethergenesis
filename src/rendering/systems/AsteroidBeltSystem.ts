@@ -1,11 +1,27 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { STELLAR_CONSTANTS } from '../../core/constants';
+import { colorTempToRGB } from '../../physics/math';
+import type { PerformanceTier } from '../../utils/performance';
 
+const SCENE_UNITS_PER_AU = STELLAR_CONSTANTS.VISUALS.SCENE_UNITS_PER_AU;
+
+// Main belt spanning 2.0–3.5 AU converted to scene units (24–42u at 12 u/AU).
 const BANDS = [
-    { lo: 2.0, hi: 2.5, mid: 2.25 },
-    { lo: 2.5, hi: 3.0, mid: 2.75 },
-    { lo: 3.0, hi: 3.5, mid: 3.25 },
+    { lo: 2.0 * SCENE_UNITS_PER_AU, hi: 2.5 * SCENE_UNITS_PER_AU, mid: 2.25 * SCENE_UNITS_PER_AU },
+    { lo: 2.5 * SCENE_UNITS_PER_AU, hi: 3.0 * SCENE_UNITS_PER_AU, mid: 2.75 * SCENE_UNITS_PER_AU },
+    { lo: 3.0 * SCENE_UNITS_PER_AU, hi: 3.5 * SCENE_UNITS_PER_AU, mid: 3.25 * SCENE_UNITS_PER_AU },
 ];
+const BELT_REFERENCE_MID = 2.75 * SCENE_UNITS_PER_AU;
+
+/** One-time instance buffer allocation; active draw count scales via mesh.count without rebuilds. */
+export const ASTEROID_BELT_CAPACITY = 3000;
+export const ASTEROID_BELT_TIER_COUNTS: Record<PerformanceTier, number> = {
+    ultra: 2600,
+    high: 2600,
+    medium: 900,
+    low: 300,
+};
 
 // Detail 1 is 80 triangles: enough vertices for a stretched, displaced
 // silhouette, and well under the detail-2 mesh. Vertices are welded so the
@@ -126,6 +142,7 @@ precision highp float;
 precision mediump float;
 #endif
 
+uniform vec3 uStarColor;
 varying vec3 vWorldPos;
 varying vec3 vStarWorld;
 varying vec3 vNormal;
@@ -170,9 +187,11 @@ void main() {
     vec3 stony = vec3(0.40, 0.31, 0.23);
     vec3 pale = vec3(0.58, 0.52, 0.44);
     vec3 rust = vec3(0.52, 0.24, 0.11);
-    vec3 albedo = mix(carbon, stony, smoothstep(0.06, 0.62, family));
-    albedo = mix(albedo, pale, smoothstep(0.72, 0.96, family));
-    albedo = mix(albedo, rust, smoothstep(0.55, 0.95, fract(vSeed * 9.13)) * 0.55);
+    // Weight ~70% carbonaceous (C-type), ~20% stony (S-type), ~10% pale/metallic (M-type).
+    float stonyMask = smoothstep(0.65, 0.85, family);
+    vec3 albedo = mix(carbon, stony, stonyMask);
+    albedo = mix(albedo, pale, smoothstep(0.88, 0.98, family));
+    albedo = mix(albedo, rust, smoothstep(0.55, 0.95, fract(vSeed * 9.13)) * 0.55 * stonyMask);
     albedo = mix(albedo * 0.62, albedo, smoothstep(-0.4, 0.45, n));
     albedo *= 0.78 + 0.28 * smoothstep(0.32, 0.70, pits);
     // Soft bowl darkening with a thin raised rim.
@@ -180,6 +199,8 @@ void main() {
     float rim = smoothstep(0.38, 0.50, pits) * (1.0 - smoothstep(0.50, 0.66, pits));
     albedo = mix(albedo * 0.52, albedo, bowl);
     albedo += vec3(0.08, 0.055, 0.04) * rim;
+    // AESTHETIC: not physics-derived, intentional low geometric albedo so the belt reads subtly against deep space.
+    albedo *= 0.55;
 
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
     vec3 N = normalize(vNormal);
@@ -191,8 +212,7 @@ void main() {
     float wrap = clamp(ndotl * 0.82 + 0.18, 0.0, 1.0);
     float diff = max(mix(lambert, wrap, 0.22), 0.045);
 
-    vec3 sunCol = vec3(1.22, 1.08, 0.90);
-    gl_FragColor = vec4(albedo * sunCol * diff, 1.0);
+    gl_FragColor = vec4(albedo * uStarColor * diff, 1.0);
 }
 `;
 
@@ -201,11 +221,15 @@ function fract(n: number): number {
 }
 
 export class AsteroidBeltSystem {
-    private rings: { mesh: THREE.InstancedMesh; mid: number }[] = [];
+    private rings: { mesh: THREE.InstancedMesh; mid: number; maxCount: number }[] = [];
     private geometry: THREE.BufferGeometry;
     private material: THREE.ShaderMaterial;
+    private _tier: PerformanceTier = 'high';
+    private _lowDetail: boolean = false;
+    private _activeCount: number = 0;
+    private _lastTempK: number = STELLAR_CONSTANTS.PHYSICS.TEMPERATURE_SOLAR;
 
-    constructor(scene: THREE.Scene, count: number = 10000) {
+    constructor(scene: THREE.Scene, count: number = ASTEROID_BELT_CAPACITY, initialTier?: PerformanceTier) {
         const baseGeometry = new THREE.IcosahedronGeometry(ASTEROID_RADIUS, ASTEROID_DETAIL);
         // UVs would keep face corners from welding. The shader does not sample them.
         baseGeometry.deleteAttribute('uv');
@@ -225,11 +249,14 @@ export class AsteroidBeltSystem {
         this.geometry.name = 'AsteroidBeltGeometry';
 
         this.material = new THREE.ShaderMaterial({
+            uniforms: {
+                uStarColor: { value: colorTempToRGB(this._lastTempK) },
+            },
             vertexShader: ASTEROID_VS,
             fragmentShader: ASTEROID_FS,
         });
         this.material.name = 'AsteroidBeltMaterial';
-        this.material.customProgramCacheKey = () => 'asteroid_belt_material';
+        this.material.customProgramCacheKey = () => 'asteroid_belt_material_v2';
 
         const matrix = new THREE.Matrix4();
         const pos = new THREE.Vector3();
@@ -269,7 +296,7 @@ export class AsteroidBeltSystem {
                     Math.random() * Math.PI
                 );
 
-                const s = 0.5 + Math.random() * 1.5;
+                const s = 0.4 + Math.random() * 0.9;
                 scale.setScalar(s);
 
                 quat.setFromEuler(euler);
@@ -289,15 +316,69 @@ export class AsteroidBeltSystem {
             instanceColor.setUsage(THREE.StaticDrawUsage);
             mesh.instanceColor = instanceColor;
             scene.add(mesh);
-            this.rings.push({ mesh, mid: band.mid });
+            this.rings.push({ mesh, mid: band.mid, maxCount: ringCount });
+        }
+
+        if (initialTier !== undefined) {
+            this.setPerformanceTier(initialTier);
+        } else if (count === ASTEROID_BELT_CAPACITY) {
+            this.setPerformanceTier('high');
+        } else {
+            this._activeCount = count;
         }
     }
 
+    /** Adjust active instance draw count via mesh.count across bands without rebuilding buffers. */
+    setActiveCount(activeCount: number): void {
+        const totalCapacity = this.rings.reduce((sum, r) => sum + r.maxCount, 0);
+        const clamped = Math.max(0, Math.min(totalCapacity, Math.floor(activeCount)));
+        if (clamped === this._activeCount && this.rings.every((r, idx) => {
+            const base = Math.floor(clamped / 3);
+            const expected = Math.min(r.maxCount, idx === this.rings.length - 1 ? clamped - base * 2 : base);
+            return r.mesh.count === expected;
+        })) {
+            return;
+        }
+        this._activeCount = clamped;
+        const base = Math.floor(clamped / 3);
+        let remaining = clamped;
+        for (let i = 0; i < this.rings.length; i++) {
+            const ring = this.rings[i];
+            const target = i === this.rings.length - 1 ? remaining : Math.min(base, remaining);
+            const applied = Math.min(ring.maxCount, Math.max(0, target));
+            ring.mesh.count = applied;
+            remaining -= applied;
+        }
+    }
+
+    setPerformanceTier(tier: PerformanceTier): void {
+        this._tier = tier;
+        this._applyActiveCount();
+    }
+
+    setLowDetail(lowDetail: boolean): void {
+        if (this._lowDetail === lowDetail) return;
+        this._lowDetail = lowDetail;
+        this._applyActiveCount();
+    }
+
+    private _applyActiveCount(): void {
+        const target = this._lowDetail ? 0 : ASTEROID_BELT_TIER_COUNTS[this._tier];
+        this.setActiveCount(target);
+    }
+
+    setStarTemperature(tempK: number): void {
+        if (!Number.isFinite(tempK) || tempK <= 0) return;
+        if (tempK === this._lastTempK) return;
+        this._lastTempK = tempK;
+        colorTempToRGB(tempK, this.material.uniforms.uStarColor.value);
+    }
+
     /**
-     * The belt radii (2.0–3.5) sit inside a black-hole accretion disk.
-     * Drawn there, the rocks project as a jagged band across the shadow.
-     * Callers hide the meshes for a focused black hole and show them again
-     * for every other host. Geometry and shading are unchanged.
+     * Hide the main-sequence asteroid belt (24–42u = 2.0–3.5 AU at 12 u/AU)
+     * when focused on a black hole remnant, where a primordial belt would not
+     * survive core collapse and would clutter black-hole framing.
+     * Geometry and shading are unchanged.
      */
     setVisible(visible: boolean): void {
         for (const ring of this.rings) {
@@ -305,10 +386,13 @@ export class AsteroidBeltSystem {
         }
     }
 
-    update(time: number, starPosition?: THREE.Vector3, starMass: number = 1.0): void {
+    update(time: number, starPosition?: THREE.Vector3, starMass: number = 1.0, starTempK?: number): void {
+        if (starTempK !== undefined) {
+            this.setStarTemperature(starTempK);
+        }
         const base = time * 0.05 * Math.sqrt(Math.max(0.01, starMass));
         for (const ring of this.rings) {
-            ring.mesh.rotation.y = base * Math.pow(2.75 / ring.mid, 1.5);
+            ring.mesh.rotation.y = base * Math.pow(BELT_REFERENCE_MID / ring.mid, 1.5);
             if (starPosition) ring.mesh.position.copy(starPosition);
         }
     }

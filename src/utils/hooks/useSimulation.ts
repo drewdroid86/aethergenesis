@@ -170,6 +170,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
     // UI Panel State
     const [isConstantsOpen, setIsConstantsOpen] = useState(false);
     const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+    const [showHabitableZoneOverlay, setShowHabitableZoneOverlay] = useState(false);
 
 
 
@@ -509,6 +510,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         }
 
         engine.setHeroStarCount(targetCount, physicsRef.current);
+        engine.setPerformanceTier(newTier);
     }, [selectedStarRef]);
 
     const {
@@ -543,6 +545,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         setIsConstantsOpen,
         setTimeScale,
         setPhysics,
+        setShowHabitableZoneOverlay,
         controlsRef,
         engineRef,
         centerOnStar,
@@ -1207,6 +1210,8 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         astrobiologyData,
         isCatalogOpen,
         setIsCatalogOpen,
+        showHabitableZoneOverlay,
+        setShowHabitableZoneOverlay,
         loadStarPreset,
         addBodyToSimulation,
         spawnBodyAt,

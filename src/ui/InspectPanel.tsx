@@ -35,6 +35,8 @@ interface InspectPanelProps {
     };
     phoneHidden?: boolean;
     onPhoneSwitch?: () => void;
+    showHabitableZone?: boolean;
+    onToggleHabitableZone?: () => void;
 }
 
 export const InspectPanel: React.FC<InspectPanelProps> = ({
@@ -49,7 +51,9 @@ export const InspectPanel: React.FC<InspectPanelProps> = ({
     onKeyDown,
     uiRefs,
     phoneHidden = false,
-    onPhoneSwitch
+    onPhoneSwitch,
+    showHabitableZone = false,
+    onToggleHabitableZone
 }) => {
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [geminiData, setGeminiData] = useState<GeminiAnalysisResult | null>(null);
@@ -328,6 +332,22 @@ Civilization: ${geminiData.civilization}`;
                     <span className="text-[#7EB8FF]/70 uppercase tracking-wider">Age (Myr)</span>
                     <span ref={uiRefs.age} className="text-white">-</span>
                 </div>
+                {onToggleHabitableZone && (
+                    <div className="flex justify-between items-center bg-white/5 p-2 rounded">
+                        <span className="text-[#7EB8FF]/70 uppercase tracking-wider">Habitable Zone</span>
+                        <button
+                            type="button"
+                            onClick={onToggleHabitableZone}
+                            aria-pressed={showHabitableZone}
+                            aria-label="Toggle Habitable Zone overlay"
+                            aria-keyshortcuts="h"
+                            title="Toggle Habitable Zone [H]"
+                            className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:ring-2 focus-visible:ring-[#C084FC] outline-none ${showHabitableZone ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300' : 'bg-white/5 border-white/15 text-white/60 hover:text-white'}`}
+                        >
+                            {showHabitableZone ? 'ON' : 'OFF'}
+                        </button>
+                    </div>
+                )}
                 
                 <div className="mt-8 pt-6 border-t border-[rgba(126,184,255,0.1)] group/timeline" tabIndex={-1}>
                     <div className="flex justify-between items-center mb-3">

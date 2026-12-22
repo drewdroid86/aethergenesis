@@ -3,8 +3,8 @@ import { HeroStarSystem, beginRecycleFrame } from '../rendering/systems/HeroStar
 import { PhysicsConstants, DEFAULT_CONSTANTS } from '../types/physics';
 import { CometSystem } from '../rendering/systems/CometSystem';
 import { DysonSwarmSystem } from '../rendering/systems/DysonSwarmSystem';
-import { AsteroidBeltSystem } from '../rendering/systems/AsteroidBeltSystem';
-import { detectPerformanceTier, getNumStarsForTier } from '../utils/performance';
+import { AsteroidBeltSystem, ASTEROID_BELT_CAPACITY } from '../rendering/systems/AsteroidBeltSystem';
+import { detectPerformanceTier, getNumStarsForTier, type PerformanceTier } from '../utils/performance';
 import { Pipeline } from '../rendering/pipeline';
 import { createStellarState, StellarState, StellarPhase, PhaseTransitionEvent, computeMainSequenceLifetime } from '../simulation/StellarPhysics';
 import { PHASES, STELLAR_CONSTANTS } from './constants';
@@ -68,6 +68,7 @@ export class Engine {
     nbodyRosterVersion: number = 0;
     isPlayingCosmic: boolean = true;
     isGlobalScrubbing: boolean = false;
+    showHabitableZone: boolean = false;
 
     private _frameId: number | null = null;
     private _lastFrameTime: number = 0;
@@ -318,10 +319,11 @@ export class Engine {
         this.pipeline = new Pipeline(this.renderer, this.scene, this.camera);
         this.cometSystem = new CometSystem(this.scene);
         this.dysonSwarmSystem = new DysonSwarmSystem(this.scene);
-        this.asteroidBeltSystem = new AsteroidBeltSystem(this.scene);
+        const initialTier = detectPerformanceTier();
+        this.asteroidBeltSystem = new AsteroidBeltSystem(this.scene, ASTEROID_BELT_CAPACITY, initialTier);
         
         const initialPhysics = { ...DEFAULT_CONSTANTS };
-        this.setHeroStarCount(getNumStarsForTier(detectPerformanceTier()), initialPhysics);
+        this.setHeroStarCount(getNumStarsForTier(initialTier), initialPhysics);
         this.camera.position.set(0, 2.04, 5.64);
         this.camera.lookAt(0, 0, 0);
     }
@@ -414,6 +416,10 @@ export class Engine {
         for (let i = 0; i < this.heroStars.length; i++) {
             this.heroStars[i].visible = i < this.activeHeroStarCount && this.heroStars[i].t >= 0;
         }
+    }
+
+    setPerformanceTier(tier: PerformanceTier) {
+        this.asteroidBeltSystem.setPerformanceTier(tier);
     }
 
     update(delta: number) {
@@ -552,7 +558,8 @@ export class Engine {
                  protostarFlicker,
                  isFocused ? nbodyBuffer : null,
                  this.renderer,
-                 this.dynamicsTimeYears
+                 this.dynamicsTimeYears,
+                 this.showHabitableZone
              );
         }
 
@@ -564,17 +571,21 @@ export class Engine {
             const targetStar = this.selectedStar || this.heroStars[0];
             const targetStarPos = targetStar?.position;
             const targetStarMass = targetStar?.currentMass ?? targetStar?.mass ?? 1.0;
+            const targetStarTemp = targetStar?.currentTemp ?? STELLAR_CONSTANTS.PHYSICS.TEMPERATURE_SOLAR;
             // Comet phase visibility updates continuously during scrubber drags into non-MS phases
             this.cometSystem.update(this.getStellarState(), this.dynamicsTimeYears, targetStarPos);
             this.dysonSwarmSystem.update(this.highestKardashevTier, this.appTime, targetStarPos, this.isPaused || isScrubbing ? 0 : delta);
-            // Belt rocks occupy the same radii as the accretion disk. On a
-            // black hole they are the jagged band across the shadow, so the
-            // meshes stay hidden until the focus moves to another star.
+            // Hide the main-sequence asteroid belt (24–42u = 2.0–3.5 AU at 12 u/AU)
+            // when focused on a black hole remnant, where a primordial belt would
+            // not survive core collapse and would clutter black-hole framing.
             const focusedBlackHole = !!targetStar
                 && targetStar.phase === PHASES.REMNANT
                 && targetStar.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE;
+            const beltLowDetail = !!targetStarPos
+                && this.camera.position.distanceToSquared(targetStarPos) > STELLAR_CONSTANTS.TRANSITIONS.FADE_THRESHOLD;
+            this.asteroidBeltSystem.setLowDetail(beltLowDetail);
             this.asteroidBeltSystem.setVisible(!focusedBlackHole);
-            this.asteroidBeltSystem.update(this.appTime, targetStarPos, targetStarMass);
+            this.asteroidBeltSystem.update(this.appTime, targetStarPos, targetStarMass, targetStarTemp);
         } catch (error) {
             if (typeof (window as any).emitErrorOverlay === 'function') {
                 (window as any).emitErrorOverlay(error);

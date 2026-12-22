@@ -694,7 +694,7 @@ export class HeroStarSystem extends THREE.Group {
 
 
 
-    update(delta: number, appTime: number, cameraPos: THREE.Vector3, physics: PhysicsConstants, overrideT?: number, cosmicAge?: number, frustum?: THREE.Frustum, flicker: number = 1.0, nbodyBuffer: Float32Array | null = null, renderer?: THREE.WebGLRenderer, dynamicsTimeYears: number = appTime): void {
+    update(delta: number, appTime: number, cameraPos: THREE.Vector3, physics: PhysicsConstants, overrideT?: number, cosmicAge?: number, frustum?: THREE.Frustum, flicker: number = 1.0, nbodyBuffer: Float32Array | null = null, renderer?: THREE.WebGLRenderer, dynamicsTimeYears: number = appTime, showHabitableZone: boolean = false): void {
         let targetProto = 0, targetMain = 0, targetRed = 0, targetSuper = 0, targetNs = 0;
         const effG = Math.max(0.01, physics.G);
         const expL = Math.max(0.1, physics.lambda);
@@ -909,7 +909,7 @@ export class HeroStarSystem extends THREE.Group {
             this.protostarPhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, this.currentTemp);
         } else if (this.phase === PHASES.MAIN_SEQUENCE) {
             targetMain = 1;
-            this.mainSequencePhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, this.currentTemp);
+            this.mainSequencePhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, this.currentTemp, this.currentLum, showHabitableZone);
             this.planetarySystem?.update(delta, appTime, nbodyBuffer, lowDetail, globalFade, undefined, 1, dynamicsTimeYears);
         } else if (this.phase === PHASES.RED_GIANT) {
             targetRed = 1;
