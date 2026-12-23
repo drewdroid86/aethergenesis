@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn, type ChildProcess } from 'node:child_process';
+import WebSocket from 'ws';
 import {
     nextReconnectDelayMs,
     resolveWebSocketToken,
@@ -103,4 +108,151 @@ test('F29-6: nextReconnectDelayMs backs off 1s, 2s, 4s... capped at 60s and stop
     assert.ok(src.includes('nextReconnectDelayMs(consecutiveFailures)'), 'onclose must use nextReconnectDelayMs');
     assert.ok(src.includes('console.warn(WS_OFFLINE_MESSAGE)'), 'must log offline message once on cutoff');
     assert.ok(src.includes('isOffline = true;'), 'must latch offline state so retries stop');
+});
+
+test('F29-7: buildAllowedOrigins excludes localhost defaults in production and preserves them in dev', () => {
+    const prodRender = buildAllowedOrigins({
+        NODE_ENV: 'production',
+        RENDER_EXTERNAL_URL: 'https://aethergenesis.onrender.com/',
+    });
+    assert.deepStrictEqual(prodRender, ['https://aethergenesis.onrender.com']);
+    assert.strictEqual(
+        isOriginAllowed('http://localhost:3000', prodRender, false),
+        false,
+        'production allowlist must reject http://localhost:3000 when ALLOWED_ORIGINS is unset'
+    );
+    assert.strictEqual(
+        isOriginAllowed('http://localhost:5173', prodRender, false),
+        false,
+        'production allowlist must reject http://localhost:5173 when ALLOWED_ORIGINS is unset'
+    );
+
+    const prodEmpty = buildAllowedOrigins({ NODE_ENV: 'production' });
+    assert.deepStrictEqual(prodEmpty, [], 'production with no configured origins must fail closed');
+
+    const devDefaults = buildAllowedOrigins({ NODE_ENV: 'development' });
+    assert.deepStrictEqual(devDefaults, ['http://localhost:3000', 'http://localhost:5173']);
+});
+
+function freePort(): Promise<number> {
+    return new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.once('error', reject);
+        srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            const port = typeof addr === 'object' && addr ? addr.port : 0;
+            srv.close((err) => (err ? reject(err) : resolve(port)));
+        });
+    });
+}
+
+async function stopChild(child: ChildProcess | null): Promise<void> {
+    if (!child?.pid || child.exitCode !== null) return;
+    child.kill('SIGTERM');
+    const exited = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 1500);
+        child.once('exit', () => {
+            clearTimeout(timer);
+            resolve(true);
+        });
+    });
+    if (!exited && child.pid) {
+        try {
+            process.kill(child.pid, 'SIGKILL');
+        } catch {
+            // already exited
+        }
+    }
+}
+
+test('F29-8: production server excludes localhost from CORS, CSP connect-src, and WebSocket upgrades', { timeout: 30_000 }, async () => {
+    const port = await freePort();
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const logs: string[] = [];
+    const child = spawn('node', ['--import', 'tsx', 'server.ts'], {
+        cwd: repoRoot,
+        env: {
+            ...process.env,
+            PORT: String(port),
+            NODE_ENV: 'production',
+            WS_TOKEN: 'prod_origin_test_token',
+            RENDER_EXTERNAL_URL: 'https://aethergenesis.onrender.com/',
+            ALLOWED_ORIGINS: '',
+            APP_URL: '',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout?.on('data', (chunk) => logs.push(String(chunk)));
+    child.stderr?.on('data', (chunk) => logs.push(String(chunk)));
+
+    const base = `http://127.0.0.1:${port}`;
+    try {
+        let ready = false;
+        for (let i = 0; i < 40; i++) {
+            try {
+                const health = await fetch(`${base}/health`);
+                if (health.status === 200) {
+                    ready = true;
+                    break;
+                }
+            } catch {
+                // server still booting
+            }
+            await new Promise((r) => setTimeout(r, 250));
+        }
+        assert.ok(ready, `production test server did not start\n${logs.join('')}`);
+
+        const localRes = await fetch(`${base}/health`, {
+            headers: { Origin: 'http://localhost:3000' },
+        });
+        assert.strictEqual(localRes.status, 200);
+        assert.strictEqual(
+            localRes.headers.get('access-control-allow-origin'),
+            null,
+            'production CORS must not allow http://localhost:3000'
+        );
+        const csp = localRes.headers.get('content-security-policy') || '';
+        assert.ok(csp.includes('wss://aethergenesis.onrender.com'), `production CSP must allow Render wss origin, got: ${csp}`);
+        assert.ok(!csp.includes('localhost'), `production CSP must not include localhost, got: ${csp}`);
+
+        const prodRes = await fetch(`${base}/health`, {
+            headers: { Origin: 'https://aethergenesis.onrender.com' },
+        });
+        assert.strictEqual(
+            prodRes.headers.get('access-control-allow-origin'),
+            'https://aethergenesis.onrender.com',
+            'production CORS must allow RENDER_EXTERNAL_URL'
+        );
+
+        const wsRejected = await new Promise<boolean>((resolve) => {
+            const ws = new WebSocket(`ws://127.0.0.1:${port}`, 'prod_origin_test_token', {
+                origin: 'http://localhost:3000',
+            });
+            ws.once('open', () => {
+                ws.close();
+                resolve(false);
+            });
+            ws.once('unexpected-response', (_req, res) => {
+                resolve(res.statusCode === 403);
+            });
+            ws.once('error', () => {
+                // handled by unexpected-response
+            });
+        });
+        assert.strictEqual(wsRejected, true, 'production WS must reject http://localhost:3000 with HTTP 403');
+
+        const wsAccepted = await new Promise<boolean>((resolve) => {
+            const ws = new WebSocket(`ws://127.0.0.1:${port}`, 'prod_origin_test_token', {
+                origin: 'https://aethergenesis.onrender.com',
+            });
+            ws.once('open', () => {
+                ws.close();
+                resolve(true);
+            });
+            ws.once('error', () => resolve(false));
+        });
+        assert.strictEqual(wsAccepted, true, 'production WS must accept RENDER_EXTERNAL_URL');
+    } finally {
+        await stopChild(child);
+    }
 });

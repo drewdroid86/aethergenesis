@@ -42,7 +42,7 @@ for (const o of allowedOrigins) {
   }
 }
 const wsOrigins = Array.from(wsOriginSet).join(' ');
-const connectSrc = `'self' ${wsOrigins}`;
+const connectSrc = wsOrigins ? `'self' ${wsOrigins}` : "'self'";
 const cspHeader = `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; connect-src ${connectSrc}; img-src 'self' data: https:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;`;
 
 // Security: Set enhanced security headers
