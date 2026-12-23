@@ -28,6 +28,17 @@ import {
 } from '../../src/utils/hooks/useStarSelection';
 import { calculateRadarContacts } from '../../src/utils/navigationMath';
 import type { HeroStarSystem } from '../../src/rendering/systems/HeroStarSystem';
+import { createServer } from 'vite';
+import {
+    GEOMETRIES,
+    HZ_INNER_AU_AT_UNIT_LUM,
+    HZ_OUTER_AU_AT_UNIT_LUM,
+} from '../../src/simulation/phases/geometries';
+import {
+    AsteroidBeltSystem,
+    ASTEROID_BELT_CAPACITY,
+    ASTEROID_BELT_TIER_COUNTS,
+} from '../../src/rendering/systems/AsteroidBeltSystem';
 
 const source = (path: string) => readFileSync(path, 'utf8');
 
@@ -598,4 +609,293 @@ test('F17: tactical radar default range (500) detects galaxy stars and keeps nea
     const radarSrc = source('src/ui/navigation/TacticalRadar.tsx');
     assert.ok(radarSrc.includes('rangeAU = 500'), 'TacticalRadar defaults rangeAU to 500');
 });
+
+test('F17 (F1): habitable-zone annulus is coplanar 192-tri RingGeometry, default OFF, fades smoothly, rescales >5% lum, hides in lowDetail', async () => {
+    // 1. Shared geometry check: 192 triangles, XZ ecliptic coplanar, unit-lum Kopparapu radii
+    const hzGeo = GEOMETRIES.habitableZone;
+    const index = hzGeo.getIndex();
+    assert.ok(index, 'GEOMETRIES.habitableZone must be indexed RingGeometry');
+    assert.equal(index.count / 3, 192, 'HZ RingGeometry must be 192 triangles (down from 1024-tri TorusGeometry)');
+
+    const pos = hzGeo.getAttribute('position');
+    let minR = Infinity;
+    let maxR = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        assert.ok(Math.abs(y) < 1e-6, `HZ vertex ${i} must lie in XZ ecliptic (y=${y})`);
+        const r = Math.hypot(x, z);
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+    }
+    near(minR, HZ_INNER_AU_AT_UNIT_LUM, 1e-5, 'HZ inner radius = sqrt(1/1.1)');
+    near(maxR, HZ_OUTER_AU_AT_UNIT_LUM, 1e-5, 'HZ outer radius = sqrt(1/0.53)');
+
+    // 2. Runtime phase behavior via Vite SSR loader (resolves ?raw GLSL imports)
+    const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+    try {
+        const { MainSequencePhase, computeHabitableZoneScale } = await vite.ssrLoadModule('/src/simulation/phases/MainSequencePhase.ts');
+        const { GEOMETRIES: ssrGeometries } = await vite.ssrLoadModule('/src/simulation/phases/geometries.ts');
+        const parent = new THREE.Group();
+        const phase = new MainSequencePhase(1.0, 0.8);
+        phase.init(parent);
+        phase.show();
+
+        const hzMesh: THREE.Mesh = phase.hzMesh;
+        const hzMat = hzMesh.material as THREE.ShaderMaterial;
+
+        assert.equal(hzMesh.geometry, ssrGeometries.habitableZone, 'hzMesh must share GEOMETRIES.habitableZone');
+        assert.equal(hzMesh.rotation.x, 0, 'hzMesh must have no X tilt');
+        assert.equal(hzMesh.rotation.y, 0, 'hzMesh must have no random Y tilt');
+        assert.equal(hzMesh.rotation.z, 0, 'hzMesh must have no random Z tilt');
+        near(hzMesh.scale.x, 12.0, 1e-6, 'Sol (1 L_sun) HZ scale matches 12 u/AU');
+        near(hzMesh.scale.x * HZ_INNER_AU_AT_UNIT_LUM, Math.sqrt(1 / 1.1) * 12, 1e-5, 'Sol rIn scene units');
+        near(hzMesh.scale.x * HZ_OUTER_AU_AT_UNIT_LUM, Math.sqrt(1 / 0.53) * 12, 1e-5, 'Sol rOut scene units');
+
+        // Material & shader contracts
+        assert.equal(hzMat.blending, THREE.AdditiveBlending);
+        assert.equal(hzMat.depthWrite, false);
+        assert.equal(hzMat.side, THREE.DoubleSide);
+        assert.equal(hzMat.transparent, true);
+        assert.equal(hzMat.customProgramCacheKey(), 'main_sequence_hz_material_v1');
+        assert.ok(hzMat.fragmentShader.includes('smoothstep(0.0, 0.12'));
+        assert.ok(hzMat.fragmentShader.includes('smoothstep(0.05, 0.35, abs(dot(viewDir, planeNormal)))'));
+        assert.ok(hzMat.fragmentShader.includes('mix(uColor, vec3(0.45, 0.85, 0.55), 0.35)'));
+        assert.ok(!hzMat.fragmentShader.includes('00ff88'));
+
+        // Default OFF after show() and update(showHabitableZone = false)
+        assert.equal(hzMesh.visible, false, 'HZ must default OFF after show()');
+        phase.update(0.1, 1.0, new THREE.Vector3(0, 5, 10), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.0, false);
+        assert.equal(hzMesh.visible, false, 'HZ must remain OFF when gate is false');
+        assert.equal(hzMat.uniforms.uOpacity.value, 0);
+
+        // Reveal fade (~0.4s)
+        phase.update(0.2, 1.2, new THREE.Vector3(0, 5, 10), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.0, true);
+        assert.equal(hzMesh.visible, true);
+        near(hzMat.uniforms.uOpacity.value, 0.5, 1e-4, 'half-faded at 0.2s of 0.4s');
+        phase.update(0.25, 1.45, new THREE.Vector3(0, 5, 10), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.0, true);
+        near(hzMat.uniforms.uOpacity.value, 1.0, 1e-4, 'full reveal after >=0.4s');
+
+        // Smooth distance fade across 25..35u
+        phase.update(0.016, 1.5, new THREE.Vector3(0, 0, 20), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.0, true);
+        near(hzMat.uniforms.uOpacity.value, 1.0, 1e-4, 'full opacity inside 25u');
+        phase.update(0.016, 1.52, new THREE.Vector3(0, 0, 30), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.0, true);
+        near(hzMat.uniforms.uOpacity.value, 0.5, 1e-4, 'midpoint distance fade at 30u');
+        phase.update(0.016, 1.54, new THREE.Vector3(0, 0, 36), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.0, true);
+        assert.equal(hzMat.uniforms.uOpacity.value, 0, 'faded to 0 beyond 35u');
+        assert.equal(hzMesh.visible, false, 'hidden beyond 35u');
+
+        // Rescale only when currentLum drifts > 5%
+        const scaleBefore = hzMesh.scale.x;
+        phase.update(0.016, 1.6, new THREE.Vector3(0, 5, 10), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.03, true);
+        assert.equal(hzMesh.scale.x, scaleBefore, '3% lum drift must not trigger rescale');
+        phase.update(0.016, 1.62, new THREE.Vector3(0, 5, 10), DEFAULT_CONSTANTS, 0.5, false, 5778, 1.12, true);
+        near(hzMesh.scale.x, computeHabitableZoneScale(1.12), 1e-6, '12% lum drift must rescale HZ');
+
+        // lowDetail hides HZ entirely
+        phase.update(0.016, 1.64, new THREE.Vector3(0, 5, 10), DEFAULT_CONSTANTS, 0.5, true, 5778, 1.12, true);
+        assert.equal(hzMesh.visible, false, 'lowDetail must hide HZ entirely');
+        assert.equal(hzMat.uniforms.uOpacity.value, 0);
+
+        // Dispose must not dispose shared GEOMETRIES.habitableZone
+        let sharedGeoDisposed = false;
+        const origDispose = ssrGeometries.habitableZone.dispose.bind(ssrGeometries.habitableZone);
+        ssrGeometries.habitableZone.dispose = () => { sharedGeoDisposed = true; };
+        try {
+            phase.dispose();
+            assert.equal(sharedGeoDisposed, false, 'MainSequencePhase.dispose must never dispose shared HZ geometry');
+        } finally {
+            ssrGeometries.habitableZone.dispose = origDispose;
+        }
+    } finally {
+        await vite.close();
+    }
+
+    // Engine & UI gate wiring checks
+    const msSrc = source('src/simulation/phases/MainSequencePhase.ts');
+    assert.ok(!msSrc.includes('0x00ff88'), 'pure neon 0x00ff88 must be removed from MainSequencePhase');
+    const engineSrc = source('src/core/engine.ts');
+    assert.ok(engineSrc.includes('showHabitableZone: boolean = false;'), 'Engine HZ gate defaults OFF');
+    const appSrc = source('src/components/AetherGenesis.tsx');
+    assert.ok(appSrc.includes('engineRef.current.showHabitableZone = showHabitableZoneOverlay || isAstrobiologyOpen;'));
+    const keysSrc = source('src/utils/hooks/useKeyboardShortcuts.ts');
+    assert.ok(keysSrc.includes("case 'h':") && keysSrc.includes('setShowHabitableZoneOverlay'));
+});
+
+test('F17 (F1): habitable-zone annulus inner/outer radii match PlanetarySystem at L = 0.0007 L_sun and L = 1 L_sun', async () => {
+    const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+    try {
+        const {
+            MainSequencePhase,
+            computeHabitableZoneBounds,
+            computeHabitableZoneScale,
+        } = await vite.ssrLoadModule('/src/simulation/phases/MainSequencePhase.ts');
+
+        const parent = new THREE.Group();
+        const phase = new MainSequencePhase(1.0, 0.8);
+        phase.init(parent);
+        phase.show();
+
+        const hzMesh: THREE.Mesh = phase.hzMesh;
+        const hzMat = hzMesh.material as THREE.ShaderMaterial;
+
+        // Vertex shader remaps the shared RingGeometry inner edge via uInnerRadiusLocal
+        assert.ok(hzMat.uniforms.uInnerRadiusLocal, 'hzMat must expose uInnerRadiusLocal uniform');
+        assert.ok(hzMat.vertexShader.includes('uniform float uInnerRadiusLocal;'));
+        assert.ok(hzMat.vertexShader.includes('mix(uInnerRadiusLocal,'));
+
+        const planetarySystemBoundsAU = (lum: number) => ({
+            innerAU: Math.sqrt(Math.max(0.001, lum / 1.1)),
+            outerAU: Math.sqrt(Math.max(0.001, lum / 0.53)),
+        });
+
+        // 1. Common path: L = 1.0 L_sun unchanged
+        const solExpected = planetarySystemBoundsAU(1.0);
+        near(solExpected.innerAU, 0.9534625892, 1e-6, 'Sol PlanetarySystem rIn AU');
+        near(solExpected.outerAU, 1.3736056395, 1e-6, 'Sol PlanetarySystem rOut AU');
+        near(computeHabitableZoneScale(1.0), 12.0, 1e-6, 'Sol uniform scale = 12');
+        near(hzMesh.scale.x, 12.0, 1e-6, 'Sol mesh scale');
+        near(hzMat.uniforms.uInnerRadiusLocal.value, HZ_INNER_AU_AT_UNIT_LUM, 1e-6, 'Sol inner local radius unchanged');
+        near((hzMesh.scale.x * hzMat.uniforms.uInnerRadiusLocal.value) / 12, solExpected.innerAU, 1e-6, 'Sol rendered rIn AU');
+        near((hzMesh.scale.x * HZ_OUTER_AU_AT_UNIT_LUM) / 12, solExpected.outerAU, 1e-6, 'Sol rendered rOut AU');
+
+        // 2. Low-luminosity split-clamp regime: L = 0.0007 L_sun
+        // PlanetarySystem: rIn = sqrt(0.001) ≈ 0.031623 AU, rOut = sqrt(0.0007 / 0.53) ≈ 0.036342 AU
+        const lowExpected = planetarySystemBoundsAU(0.0007);
+        near(lowExpected.innerAU, 0.0316227766, 1e-6, 'L=0.0007 PlanetarySystem rIn AU');
+        near(lowExpected.outerAU, 0.0363421892, 1e-6, 'L=0.0007 PlanetarySystem rOut AU');
+
+        phase.update(0.016, 1.0, new THREE.Vector3(0, 2, 5), DEFAULT_CONSTANTS, 0.5, false, 2900, 0.0007, true);
+        const lowBounds = computeHabitableZoneBounds(0.0007);
+        near(lowBounds.innerAU, lowExpected.innerAU, 1e-6, 'L=0.0007 helper rIn AU');
+        near(lowBounds.outerAU, lowExpected.outerAU, 1e-6, 'L=0.0007 helper rOut AU');
+        near(hzMesh.scale.x, lowBounds.scale, 1e-6, 'L=0.0007 mesh scale');
+        near((hzMesh.scale.x * hzMat.uniforms.uInnerRadiusLocal.value) / 12, lowExpected.innerAU, 1e-6, 'L=0.0007 rendered rIn AU matches PlanetarySystem');
+        near((hzMesh.scale.x * HZ_OUTER_AU_AT_UNIT_LUM) / 12, lowExpected.outerAU, 1e-6, 'L=0.0007 rendered rOut AU matches PlanetarySystem');
+
+        // 3. Ultra-low-luminosity both-clamped regime: L = 0.0002 L_sun
+        // PlanetarySystem: rIn = rOut = sqrt(0.001) ≈ 0.031623 AU
+        const ultraLowExpected = planetarySystemBoundsAU(0.0002);
+        phase.update(0.016, 1.1, new THREE.Vector3(0, 2, 5), DEFAULT_CONSTANTS, 0.5, false, 2500, 0.0002, true);
+        const renderedUltraInAU = (hzMesh.scale.x * hzMat.uniforms.uInnerRadiusLocal.value) / 12;
+        const renderedUltraOutAU = (hzMesh.scale.x * HZ_OUTER_AU_AT_UNIT_LUM) / 12;
+        near(renderedUltraInAU, ultraLowExpected.innerAU, 1e-6, 'L=0.0002 rendered rIn AU matches PlanetarySystem');
+        near(renderedUltraOutAU, ultraLowExpected.outerAU, 1e-6, 'L=0.0002 rendered rOut AU matches PlanetarySystem');
+        assert.ok(renderedUltraInAU <= renderedUltraOutAU + 1e-9, 'annulus must never invert');
+
+        phase.dispose();
+    } finally {
+        await vite.close();
+    }
+});
+
+
+test('F17 (F2): asteroid belt uses 12 u/AU (24-42u), 3000 capacity with tier .count switching, carbonaceous albedo, uStarColor, 0.4-1.3 scale', () => {
+    const scene = new THREE.Scene();
+    const belt = new AsteroidBeltSystem(scene);
+    const rings = (belt as any).rings as { mesh: THREE.InstancedMesh; mid: number; maxCount: number }[];
+    const mat = (belt as any).material as THREE.ShaderMaterial;
+
+    // 3000 allocated once; default high tier active = 2600 (208k tris at 80 tris/rock)
+    const allocatedTotal = rings.reduce((sum, r) => sum + r.maxCount, 0);
+    assert.equal(allocatedTotal, ASTEROID_BELT_CAPACITY);
+    assert.equal(ASTEROID_BELT_CAPACITY, 3000);
+    const sumActive = () => rings.reduce((sum, r) => sum + r.mesh.count, 0);
+    assert.equal(sumActive(), ASTEROID_BELT_TIER_COUNTS.high);
+    assert.equal(sumActive(), 2600);
+
+    // Non-rebuilding tier switching via .count
+    const origMeshes = rings.map(r => r.mesh);
+    const origMatrices = rings.map(r => r.mesh.instanceMatrix);
+    belt.setPerformanceTier('medium');
+    assert.equal(sumActive(), 900, 'medium/phone tier draws 900 instances (72k tris)');
+    belt.setPerformanceTier('low');
+    assert.equal(sumActive(), 300, 'low tier draws 300 instances (within 0-300)');
+    belt.setLowDetail(true);
+    assert.equal(sumActive(), 0, 'distant lowDetail draws 0 instances');
+    belt.setLowDetail(false);
+    belt.setPerformanceTier('ultra');
+    assert.equal(sumActive(), 2600, 'ultra desktop tier draws 2600 instances (208k tris)');
+    rings.forEach((r, idx) => {
+        assert.equal(r.mesh, origMeshes[idx], 'tier changes must not rebuild InstancedMesh');
+        assert.equal(r.mesh.instanceMatrix, origMatrices[idx], 'tier changes must not rebuild instanceMatrix');
+    });
+
+    // Band radii in 24-42u (2.0-3.5 AU * 12) and instance scale in [0.4, 1.3]
+    const matrix = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    for (const ring of rings) {
+        for (let i = 0; i < ring.maxCount; i++) {
+            ring.mesh.getMatrixAt(i, matrix);
+            matrix.decompose(pos, quat, scale);
+            const r = Math.hypot(pos.x, pos.y, pos.z);
+            assert.ok(r >= 23.8 && r <= 42.3, `asteroid radius ${r} must lie in 24-42u (2.0-3.5 AU * 12)`);
+            assert.ok(scale.x >= 0.4 - 1e-5 && scale.x <= 1.3 + 1e-5, `instance scale ${scale.x} must lie in [0.4, 1.3]`);
+        }
+    }
+
+    // Material contracts: opaque, cache key _v2, carbonaceous mix, albedo * 0.55, uStarColor from colorTempToRGB
+    assert.equal(mat.transparent, false, 'belt material stays opaque');
+    assert.equal(mat.customProgramCacheKey(), 'asteroid_belt_material_v2');
+    assert.ok(mat.fragmentShader.includes('albedo *= 0.55;'));
+    assert.ok(mat.fragmentShader.includes('smoothstep(0.65, 0.85, family)'));
+    assert.ok(mat.fragmentShader.includes('uniform vec3 uStarColor;'));
+    assert.ok(!mat.fragmentShader.includes('sunCol'), 'hardcoded sunCol must be replaced by uStarColor');
+
+    const starColorRef = mat.uniforms.uStarColor.value as THREE.Color;
+    belt.update(1.0, new THREE.Vector3(), 1.0, 3200);
+    assert.equal(mat.uniforms.uStarColor.value, starColorRef, 'uStarColor updates in-place');
+    const coolExpected = colorTempToRGB(3200);
+    near(starColorRef.r, coolExpected.r, 1e-5, 'cool star red channel');
+    near(starColorRef.b, coolExpected.b, 1e-5, 'cool star blue channel');
+    belt.update(2.0, new THREE.Vector3(), 1.0, 12000);
+    assert.ok(starColorRef.b > starColorRef.r, 'hot star shifts uStarColor blue');
+
+    belt.dispose();
+
+    const engineSrc = source('src/core/engine.ts');
+    assert.ok(engineSrc.includes('new AsteroidBeltSystem(this.scene, ASTEROID_BELT_CAPACITY, initialTier)'));
+    assert.ok(engineSrc.includes('this.asteroidBeltSystem.setVisible(!focusedBlackHole)'));
+    assert.ok(engineSrc.includes('this.asteroidBeltSystem.setPerformanceTier(tier)'));
+});
+
+test('F17 (A1): SupernovaPhase low-mass planetary nebula uses desaturated OIII shell and H-alpha ejecta fringe', async () => {
+    const snSrc = source('src/simulation/phases/SupernovaPhase.ts');
+    assert.ok(!snSrc.includes('0x00ffaa'), 'neon 0x00ffaa must be removed from SupernovaPhase');
+
+    const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+    try {
+        const {
+            SupernovaPhase,
+            LOW_MASS_SHELL_OIII_COLOR,
+            LOW_MASS_EJECTA_HALPHA_COLOR,
+        } = await vite.ssrLoadModule('/src/simulation/phases/SupernovaPhase.ts');
+
+        const parent = new THREE.Group();
+        const sn = new SupernovaPhase(1.0, 0.8);
+        sn.init(parent);
+        sn.update(0.016, 1.0, new THREE.Vector3(0, 0, 20), DEFAULT_CONSTANTS, 1.35, false, 1.0);
+
+        const shellColor = (sn.snRing.material as THREE.ShaderMaterial).uniforms.uColor.value as THREE.Color;
+        const ejectaColor = sn.ejectaMat.uniforms.uColor.value as THREE.Color;
+
+        near(shellColor.r, 0.35, 1e-6, 'OIII shell r');
+        near(shellColor.g, 0.85, 1e-6, 'OIII shell g');
+        near(shellColor.b, 0.72, 1e-6, 'OIII shell b');
+        near(shellColor.r, LOW_MASS_SHELL_OIII_COLOR.r, 1e-6, 'shell matches OIII constant');
+
+        near(ejectaColor.r, LOW_MASS_EJECTA_HALPHA_COLOR.r, 1e-6, 'ejecta matches H-alpha fringe constant');
+        near(ejectaColor.g, LOW_MASS_EJECTA_HALPHA_COLOR.g, 1e-6, 'ejecta g');
+        near(ejectaColor.b, LOW_MASS_EJECTA_HALPHA_COLOR.b, 1e-6, 'ejecta b');
+        assert.ok(ejectaColor.r > ejectaColor.g && ejectaColor.r > ejectaColor.b, 'H-alpha fringe is red-dominant');
+
+        sn.dispose();
+    } finally {
+        await vite.close();
+    }
+});
+
 

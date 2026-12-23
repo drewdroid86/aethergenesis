@@ -13,6 +13,7 @@ interface UseKeyboardShortcutsProps {
     setIsConstantsOpen: React.Dispatch<React.SetStateAction<boolean>>;
     setTimeScale: React.Dispatch<React.SetStateAction<TimeScaleMode>>;
     setPhysics: React.Dispatch<React.SetStateAction<PhysicsConstants>>;
+    setShowHabitableZoneOverlay?: React.Dispatch<React.SetStateAction<boolean>>;
     controlsRef: React.MutableRefObject<OrbitControls | null>;
     engineRef: React.MutableRefObject<Engine | null>;
     centerOnStar: () => void;
@@ -27,6 +28,7 @@ export function useKeyboardShortcuts({
     setIsConstantsOpen,
     setTimeScale,
     setPhysics,
+    setShowHabitableZoneOverlay,
     controlsRef,
     engineRef,
     centerOnStar,
@@ -79,6 +81,11 @@ export function useKeyboardShortcuts({
                     e.preventDefault();
                     setIsConstantsOpen(prev => !prev);
                     break;
+                case 'h':
+                case 'H':
+                    e.preventDefault();
+                    setShowHabitableZoneOverlay?.(prev => !prev);
+                    break;
                 case 't':
                 case 'T':
                     e.preventDefault();
@@ -99,6 +106,7 @@ export function useKeyboardShortcuts({
         setIsConstantsOpen,
         setTimeScale,
         setPhysics,
+        setShowHabitableZoneOverlay,
         controlsRef,
         engineRef,
         centerOnStar,

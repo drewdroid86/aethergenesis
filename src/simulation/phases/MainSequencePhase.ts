@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PhaseComponent } from './types';
 import { PhysicsConstants } from '../../types/physics';
 import { subtleDisplacementVS, starSurfaceFS, glowVS, glowFS } from '../../rendering/shaders/stellar';
-import { GEOMETRIES } from './geometries';
+import { GEOMETRIES, HZ_INNER_AU_AT_UNIT_LUM, HZ_OUTER_AU_AT_UNIT_LUM } from './geometries';
 import { STELLAR_CONSTANTS } from '../../core/constants';
 import { phaseCounters } from '../../utils/performance';
 import {
@@ -16,6 +16,97 @@ import { computeLuminosity } from '../StellarPhysics';
 
 // BOLT: Static scratchpad to eliminate per-frame allocations
 const _scratchPos = new THREE.Vector3();
+
+export const HZ_FADE_DURATION = 0.4;
+export const HZ_DIST_FADE_START = 25;
+export const HZ_DIST_FADE_END = 35;
+export const HZ_LUM_RESCALE_THRESHOLD = 0.05;
+
+export interface HabitableZoneBounds {
+    innerAU: number;
+    outerAU: number;
+    innerScene: number;
+    outerScene: number;
+    scale: number;
+    innerRadiusLocal: number;
+}
+
+/**
+ * Effective habitable-zone radii and shared-RingGeometry placement matching
+ * PlanetarySystem's separate max(0.001, L / flux) clamps on each edge.
+ */
+export function computeHabitableZoneBounds(luminositySolar: number): HabitableZoneBounds {
+    const safeLum = Number.isFinite(luminositySolar) && luminositySolar > 0 ? luminositySolar : 1.0;
+    const { SCENE_UNITS_PER_AU, HZ_INNER_FLUX, HZ_OUTER_FLUX } = STELLAR_CONSTANTS.VISUALS;
+    const innerAU = Math.sqrt(Math.max(0.001, safeLum / HZ_INNER_FLUX));
+    const outerAU = Math.sqrt(Math.max(0.001, safeLum / HZ_OUTER_FLUX));
+    const innerScene = innerAU * SCENE_UNITS_PER_AU;
+    const outerScene = outerAU * SCENE_UNITS_PER_AU;
+    const scale = outerScene / HZ_OUTER_AU_AT_UNIT_LUM;
+    const innerRadiusLocal = innerScene / scale;
+    return { innerAU, outerAU, innerScene, outerScene, scale, innerRadiusLocal };
+}
+
+/**
+ * Scene-unit uniform scale factor for GEOMETRIES.habitableZone placing its outer
+ * edge at rOut = sqrt(max(0.001, L / 0.53)) * 12, matching PlanetarySystem.
+ */
+export function computeHabitableZoneScale(luminositySolar: number): number {
+    return computeHabitableZoneBounds(luminositySolar).scale;
+}
+
+const HZ_VS = `
+uniform float uInnerRadiusLocal;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying float vBandT;
+void main() {
+    float r = length(position.xz);
+    float bandT = clamp((r - ${HZ_INNER_AU_AT_UNIT_LUM.toFixed(6)}) / ${(HZ_OUTER_AU_AT_UNIT_LUM - HZ_INNER_AU_AT_UNIT_LUM).toFixed(6)}, 0.0, 1.0);
+    vBandT = bandT;
+    float targetR = mix(uInnerRadiusLocal, ${HZ_OUTER_AU_AT_UNIT_LUM.toFixed(6)}, bandT);
+    vec2 radialXZ = position.xz * (targetR / max(r, 0.000001));
+    vec3 localPos = vec3(radialXZ.x, position.y, radialXZ.y);
+    vec4 worldPos = modelMatrix * vec4(localPos, 1.0);
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
+`;
+
+const HZ_FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying float vBandT;
+
+void main() {
+    float t = clamp(vBandT, 0.0, 1.0);
+    float innerEdge = smoothstep(0.0, 0.12, t);
+    float outerEdge = smoothstep(0.0, 0.12, 1.0 - t);
+    float bandMask = innerEdge * outerEdge;
+    float innerRim = innerEdge * (1.0 - smoothstep(0.12, 0.24, t));
+    float outerRim = outerEdge * (1.0 - smoothstep(0.12, 0.24, 1.0 - t));
+    float rimMask = max(innerRim, outerRim);
+    // AESTHETIC: not physics-derived, intentional restrained fill (0.10) with legible boundary rims (0.16)
+    float edgeFalloff = bandMask * 0.10 + rimMask * 0.06;
+
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    vec3 planeNormal = normalize(vWorldNormal);
+    float grazingFade = smoothstep(0.05, 0.35, abs(dot(viewDir, planeNormal)));
+
+    float alpha = edgeFalloff * grazingFade * uOpacity;
+    vec3 col = mix(uColor, vec3(0.45, 0.85, 0.55), 0.35);
+    gl_FragColor = vec4(col, alpha);
+}
+`;
 
 export class MainSequencePhase implements PhaseComponent {
     public mainSeqGroup!: THREE.Group;
@@ -34,6 +125,10 @@ export class MainSequencePhase implements PhaseComponent {
     private rotationRate: number;
 
     private _coronaMat?: THREE.ShaderMaterial;
+    private _hzMat?: THREE.ShaderMaterial;
+    private _hzFade: number = 0;
+    private _hzPhaseOpacity: number = 1.0;
+    private _lastHzLum: number = 0;
     private surfaceUniforms = createStellarSurfaceUniforms();
 
     private initialized = false;
@@ -215,27 +310,54 @@ export class MainSequencePhase implements PhaseComponent {
         
         this.parent.add(this.mainSeqGroup);
 
-        // Habitable Zone
+        // Habitable Zone — coplanar ecliptic annulus, default OFF until revealed
         const lum = computeLuminosity(this.mass);
-        const hzRadius = Math.max(STELLAR_CONSTANTS.VISUALS.HZ_RADIUS_BASE, Math.sqrt(lum) * STELLAR_CONSTANTS.VISUALS.HZ_LUM_FACTOR);
-        const hzMat = new THREE.MeshBasicMaterial({ 
-            color: 0x00ff88, 
-            transparent: true, 
-            opacity: 0.3, 
-            side: THREE.DoubleSide
+        const hzMat = new THREE.ShaderMaterial({
+            uniforms: {
+                uColor: this.surfaceUniforms.uColor,
+                uOpacity: { value: 0.0 },
+                uInnerRadiusLocal: { value: HZ_INNER_AU_AT_UNIT_LUM },
+            },
+            vertexShader: HZ_VS,
+            fragmentShader: HZ_FS,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
         });
         hzMat.name = 'MainSequenceHabitableZoneMaterial';
+        hzMat.customProgramCacheKey = () => 'main_sequence_hz_material_v1';
+        this._hzMat = hzMat;
         this.hzMesh = new THREE.Mesh(GEOMETRIES.habitableZone, hzMat);
-        this.hzMesh.scale.setScalar(hzRadius);
-        this.hzMesh.rotation.x = Math.PI / 2;
-        this.hzMesh.rotation.y = Math.random() * Math.PI * 0.2;
-        this.hzMesh.rotation.z = Math.random() * Math.PI * 0.2;
+        this._applyHzScale(lum);
+        this.hzMesh.visible = false;
         this.parent.add(this.hzMesh);
         
         this.hide();
     }
 
-    update(delta: number, appTime: number, cameraPos: THREE.Vector3, physics: PhysicsConstants, _t: number, lowDetail?: boolean, currentTemp?: number): void {
+    private _applyHzScale(lum: number): void {
+        if (!this.hzMesh) return;
+        const safeLum = Number.isFinite(lum) && lum > 0 ? lum : 1.0;
+        this._lastHzLum = safeLum;
+        const bounds = computeHabitableZoneBounds(safeLum);
+        this.hzMesh.scale.setScalar(bounds.scale);
+        if (this._hzMat) {
+            this._hzMat.uniforms.uInnerRadiusLocal.value = bounds.innerRadiusLocal;
+        }
+    }
+
+    update(
+        delta: number,
+        appTime: number,
+        cameraPos: THREE.Vector3,
+        physics: PhysicsConstants,
+        _t: number,
+        lowDetail?: boolean,
+        currentTemp?: number,
+        currentLum?: number,
+        showHabitableZone: boolean = false
+    ): void {
         // BOLT: Removed redundant scale assignment
         const lowDetailVal = (lowDetail || false) ? 1.0 : 0.0;
         this.starMat.uniforms.uTime.value = appTime;
@@ -265,10 +387,45 @@ export class MainSequencePhase implements PhaseComponent {
             }
         }
 
-        if (cameraPos) {
-            const distSq = cameraPos.distanceToSquared(this.parent.position ?? _scratchPos);
-            // BOLT: Use distanceToSquared for performance (35 * 35 = 1225)
-            if (this.hzMesh) this.hzMesh.visible = this.mainSeqGroup.visible && distSq < 1225;
+        if (this.hzMesh && this._hzMat) {
+            if (currentLum !== undefined && Number.isFinite(currentLum) && currentLum > 0) {
+                if (this._lastHzLum <= 0 || Math.abs(currentLum - this._lastHzLum) / this._lastHzLum > HZ_LUM_RESCALE_THRESHOLD) {
+                    this._applyHzScale(currentLum);
+                }
+            }
+
+            if (lowDetail) {
+                this._hzFade = 0;
+                this._hzMat.uniforms.uOpacity.value = 0;
+                this.hzMesh.visible = false;
+            } else {
+                const hzTarget = (showHabitableZone && this.mainSeqGroup.visible) ? 1.0 : 0.0;
+                const fadeDt = delta > 0 ? delta : (1 / 60);
+                const fadeStep = fadeDt / HZ_FADE_DURATION;
+                if (this._hzFade < hzTarget) {
+                    this._hzFade = Math.min(hzTarget, this._hzFade + fadeStep);
+                } else if (this._hzFade > hzTarget) {
+                    this._hzFade = Math.max(hzTarget, this._hzFade - fadeStep);
+                }
+
+                let distFade = 1.0;
+                if (cameraPos) {
+                    const distSq = cameraPos.distanceToSquared(this.parent.position ?? _scratchPos);
+                    const endSq = HZ_DIST_FADE_END * HZ_DIST_FADE_END;
+                    const startSq = HZ_DIST_FADE_START * HZ_DIST_FADE_START;
+                    if (distSq >= endSq) {
+                        distFade = 0.0;
+                    } else if (distSq > startSq) {
+                        const dist = Math.sqrt(distSq);
+                        const u = (dist - HZ_DIST_FADE_START) / (HZ_DIST_FADE_END - HZ_DIST_FADE_START);
+                        distFade = 1.0 - u * u * (3.0 - 2.0 * u);
+                    }
+                }
+
+                const finalHzOpacity = this._hzFade * distFade * this._hzPhaseOpacity;
+                this._hzMat.uniforms.uOpacity.value = finalHzOpacity;
+                this.hzMesh.visible = this.mainSeqGroup.visible && finalHzOpacity > 0.001;
+            }
         }
     }
 
@@ -298,16 +455,26 @@ export class MainSequencePhase implements PhaseComponent {
         if (this.diffractionMat) {
             this.diffractionMat.uniforms.uOpacity.value = opacity * 0.04;
         }
+        this._hzPhaseOpacity = opacity;
+        if (opacity <= 0.001 && this._hzMat && this.hzMesh) {
+            this._hzMat.uniforms.uOpacity.value = 0;
+            this.hzMesh.visible = false;
+        }
     }
 
     show(): void {
         this.mainSeqGroup.visible = true;
-        this.hzMesh.visible = true;
+        // HZ annulus defaults OFF; revealed only when Astrobiology panel or overlay toggle is active.
+        this.hzMesh.visible = false;
     }
 
     hide(): void {
         this.mainSeqGroup.visible = false;
         this.hzMesh.visible = false;
+        this._hzFade = 0;
+        if (this._hzMat) {
+            this._hzMat.uniforms.uOpacity.value = 0;
+        }
     }
 
     dispose(): void {
@@ -324,7 +491,11 @@ export class MainSequencePhase implements PhaseComponent {
         if (this._coronaMat) {
             this._coronaMat.dispose();
         }
-        (this.hzMesh.material as THREE.Material).dispose();
+        if (this._hzMat) {
+            this._hzMat.dispose();
+        } else {
+            (this.hzMesh.material as THREE.Material).dispose();
+        }
         this.parent.remove(this.mainSeqGroup);
         this.parent.remove(this.hzMesh);
     }

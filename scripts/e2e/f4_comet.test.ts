@@ -486,9 +486,9 @@ test('F4-T4-53: P2 AsteroidBeltSystem concentric rings, DysonSwarmSystem precess
   const belt = new AsteroidBeltSystem(scene, 9000);
   const rings = (belt as any).rings;
   assert.strictEqual(rings.length, 3, 'Must create 3 concentric rings');
-  assert.strictEqual(rings[0].mid, 2.25);
-  assert.strictEqual(rings[1].mid, 2.75);
-  assert.strictEqual(rings[2].mid, 3.25);
+  assert.strictEqual(rings[0].mid, 2.25 * 12);
+  assert.strictEqual(rings[1].mid, 2.75 * 12);
+  assert.strictEqual(rings[2].mid, 3.25 * 12);
 
   // Verify shared geometry and material
   assert.strictEqual(rings[0].mesh.geometry, rings[1].mesh.geometry);
@@ -509,7 +509,7 @@ test('F4-T4-53: P2 AsteroidBeltSystem concentric rings, DysonSwarmSystem precess
   assert.strictEqual(rings[2].mesh.position.z, 30);
 
   belt.setVisible(false);
-  assert.strictEqual(rings[0].mesh.visible, false, 'hidden belt must not draw the band across a black hole');
+  assert.strictEqual(rings[0].mesh.visible, false, 'hidden belt must not draw on a black hole remnant');
   assert.strictEqual(rings[1].mesh.visible, false);
   assert.strictEqual(rings[2].mesh.visible, false);
   belt.setVisible(true);
@@ -586,7 +586,7 @@ test('F4-T4-54: asteroid bounds match displaced rocks, not the belt orbit applie
     Math.abs(sphere.radius - Math.max(half.x, half.y, half.z)) < 1e-8,
     `sphere radius ${sphere.radius} must be the displaced rock, not the belt`,
   );
-  const orbitalExtent = 3.5 + 0.5;
+  const orbitalExtent = 3.5 * 12 + 0.5;
   assert.ok(sphere.radius < orbitalExtent * 0.02, 'geometry bounds must not include the orbital extent');
 
   const position = geometry.getAttribute('position');

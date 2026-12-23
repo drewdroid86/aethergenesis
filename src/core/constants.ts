@@ -76,6 +76,12 @@ export const STELLAR_CONSTANTS = {
         // been mass^0.8 * 0.8, i.e. the main-sequence mesh scale for 1 R☉ — the
         // red-giant visuals now reuse it to map authoritative physics radii.
         WORLD_UNITS_PER_R_SUN: 0.8,
+        // Shared AU-to-scene scale used by PlanetarySystem, tap-to-spawn, HZ annulus, and AsteroidBeltSystem.
+        SCENE_UNITS_PER_AU: 12,
+        // Habitable-zone flux boundaries matching PlanetarySystem & AstrobiologyEngine (rIn = sqrt(L/1.1), rOut = sqrt(L/0.53) AU).
+        HZ_INNER_FLUX: 1.1,
+        HZ_OUTER_FLUX: 0.53,
+        // Legacy pre-12-u/AU visual constants (0.33 AU / 0.208 AU/sqrt(L) at 12 u/AU); not used by HZ annulus.
         HZ_RADIUS_BASE: 4,
         HZ_LUM_FACTOR: 2.5,
         PLANET_HZ_DIST_FACTOR: 1.2,

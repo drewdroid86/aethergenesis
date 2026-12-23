@@ -62,6 +62,8 @@ export function AetherGenesis() {
     setIsConstantsOpen,
     isCatalogOpen,
     setIsCatalogOpen,
+    showHabitableZoneOverlay,
+    setShowHabitableZoneOverlay,
     loadStarPreset,
     addBodyToSimulation,
     spawnDefaultBody,
@@ -94,7 +96,30 @@ export function AetherGenesis() {
     setPhonePanel('telemetry');
   }, [selectedStar]);
 
+  const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 480px)').matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 480px)');
+    const onChange = (e: MediaQueryListEvent) => setIsPhoneViewport(e.matches);
+    setIsPhoneViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   const hasAstrobiology = astrobiologyData.length > 0;
+  const isAstrobiologyOpen = Boolean(
+    selectedStar && hasAstrobiology && hudVisible && (!isPhoneViewport || phonePanel === 'astro')
+  );
+
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.showHabitableZone = showHabitableZoneOverlay || isAstrobiologyOpen;
+    }
+  }, [showHabitableZoneOverlay, isAstrobiologyOpen, engineRef]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -272,6 +297,8 @@ export function AetherGenesis() {
               uiRefs={uiRefs}
               phoneHidden={hasAstrobiology && phonePanel === 'astro'}
               onPhoneSwitch={hasAstrobiology ? () => setPhonePanel('astro') : undefined}
+              showHabitableZone={showHabitableZoneOverlay || isAstrobiologyOpen}
+              onToggleHabitableZone={() => setShowHabitableZoneOverlay(prev => !prev)}
           />
         )}
       </AnimatePresence>
