@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { PHASES } from '../../src/core/constants.ts';
 import { formatHudPhaseLabel } from '../../src/ui/phaseLabel.ts';
 
@@ -88,7 +90,7 @@ test('F27-2: InspectPanel writes HUD phase label directly to DOM ref (uiRefs.pha
   assert.ok(
     inspect.includes('const phaseEl = uiRefs.phase.current') &&
       inspect.includes('phaseEl.innerText = label'),
-    'InspectPanel must write formatHudPhaseLabel(selectedStar) directly to uiRefs.phase.current.innerText in its RAF loop'
+    'InspectPanel must write formatHudPhaseLabel(selectedStar) directly to uiRefs.phase.current.innerText'
   );
   assert.ok(
     !/useState<[^>]*>\([^)]*formatHudPhaseLabel/.test(inspect),
@@ -136,4 +138,164 @@ test('F27-4: TargetLockHUD shows the current (post-mass-loss) mass, not the birt
     'TargetLockHUD Mass must read currentMass ?? mass like SpatialLabelsLayer and InspectPanel'
   );
   assert.ok(!lock.includes('{star.mass.toFixed(2)}'), 'TargetLockHUD must not show the birth mass');
+});
+
+test('F27-5: HUD phase label per-frame writes are single-sourced in useSimulation (no competing InspectPanel rAF loop)', () => {
+  const sim = src('src/utils/hooks/useSimulation.ts');
+  const inspect = src('src/ui/InspectPanel.tsx');
+  assert.ok(
+    sim.includes("from '../../ui/phaseLabel'") && sim.includes('const phaseLabel = formatHudPhaseLabel(s);'),
+    'useSimulation tick must format uiRefs.phase via formatHudPhaseLabel'
+  );
+  assert.ok(
+    !sim.includes("sPhase.replace('_', ' ').toUpperCase()"),
+    'useSimulation must not overwrite uiRefs.phase with uppercase sPhase'
+  );
+  assert.ok(
+    !inspect.includes('requestAnimationFrame'),
+    'InspectPanel must not run a competing 60fps requestAnimationFrame loop for uiRefs.phase'
+  );
+});
+
+test('F27-6: InspectPanel forwards HabitabilityState JSON and server.ts grounds Gemini prompt + GEMINI_MODEL override', () => {
+  const genesis = src('src/components/AetherGenesis.tsx');
+  const inspect = src('src/ui/InspectPanel.tsx');
+  const server = src('server.ts');
+
+  assert.ok(
+    genesis.includes('astrobiologyData={astrobiologyData}'),
+    'AetherGenesis must pass astrobiologyData to InspectPanel'
+  );
+  for (const field of ['compositeScore', 'isInHabitableZone', 'extinctionRiskLevel', 'triggered_at_yr']) {
+    assert.ok(inspect.includes(field), `InspectPanel payload must include HabitabilityState field ${field}`);
+    assert.ok(server.includes(field), `server.ts /api/analyze must sanitize and embed ${field} in the Gemini prompt`);
+  }
+  assert.ok(server.includes('"Planetary Nebula"') && server.includes('"White Dwarf"'), 'VALID_PHASES must include Planetary Nebula and White Dwarf');
+  assert.ok(server.includes('process.env.GEMINI_MODEL'), 'server.ts must support GEMINI_MODEL env override');
+  assert.ok(!server.includes('"gemini-2.0-flash"'), 'server.ts must not hardcode deprecated gemini-2.0-flash');
+});
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+async function stopChild(child: ChildProcess | null): Promise<void> {
+  if (!child?.pid || child.exitCode !== null) return;
+  child.kill('SIGTERM');
+  const exited = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 1500);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+  if (!exited && child.pid) {
+    try {
+      process.kill(child.pid, 'SIGKILL');
+    } catch {
+      // already exited
+    }
+  }
+}
+
+test('F27-7: POST /api/analyze accepts White Dwarf, Planetary Nebula, Black Hole temp=0, M-dwarf age, and rejects malformed habitability', { timeout: 30_000 }, async () => {
+  const port = await freePort();
+  const logs: string[] = [];
+  const child = spawn('node', ['--import', 'tsx', 'server.ts'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      NODE_ENV: 'development',
+      WS_TOKEN: 'analyze_test_token',
+      GEMINI_API_KEY: 'invalid_local_test_key',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout?.on('data', (chunk) => logs.push(String(chunk)));
+  child.stderr?.on('data', (chunk) => logs.push(String(chunk)));
+
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    let ready = false;
+    for (let i = 0; i < 40; i++) {
+      try {
+        const health = await fetch(`${base}/health`);
+        if (health.status === 200) {
+          ready = true;
+          break;
+        }
+      } catch {
+        // booting
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.ok(ready, `analyze test server did not start\n${logs.join('')}`);
+
+    const postAnalyze = async (body: Record<string, unknown>) => {
+      const res = await fetch(`${base}/api/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+
+    // Invalid cases must still be rejected with 400 (and not consume rate limit)
+    const zeroTempMs = await postAnalyze({ temp: 0, mass: 1, lum: 1, age: 4600, phase: 'Main Sequence', G: 1, alpha: 1 });
+    assert.strictEqual(zeroTempMs.status, 400, 'Main Sequence with temp=0 must still be 400');
+
+    const badHab = await postAnalyze({ temp: 5778, mass: 1, lum: 1, age: 4600, phase: 'Main Sequence', G: 1, alpha: 1, habitability: 'not-an-array' });
+    assert.strictEqual(badHab.status, 400, 'non-array habitability must be 400');
+
+    const proto = await postAnalyze({ temp: 1500, mass: 1, lum: 0.5, age: 1, phase: 'Protostar', G: 1, alpha: 1 });
+    assert.strictEqual(proto.status, 400);
+    assert.ok(String(proto.body.error).includes('No planets exist in this phase'));
+
+    // Valid cases previously rejected with 400 must pass input validation (upstream dummy-key call yields 500/504, never 400)
+    const validPayloads = [
+      { label: 'White Dwarf', body: { temp: 100000, mass: 0.55, lum: 0.1, age: 15500, phase: 'White Dwarf', G: 1, alpha: 1 } },
+      { label: 'Planetary Nebula', body: { temp: 100000, mass: 0.58, lum: 0.1, age: 12500, phase: 'Planetary Nebula', G: 1, alpha: 1 } },
+      { label: 'Black Hole (temp=0)', body: { temp: 0, mass: 4.24, lum: 0, age: 15, phase: 'Remnant', G: 1, alpha: 1 } },
+      {
+        label: 'Evolved M-dwarf + HabitabilityState',
+        body: {
+          temp: 2566, mass: 0.09, lum: 0.001, age: 4200000, phase: 'Main Sequence', G: 1, alpha: 1,
+          habitability: [{
+            planet_id: 'trappist-1e',
+            compositeScore: 0.88,
+            orbitalScore: 1,
+            thermalScore: 0.95,
+            atmosphereScore: 0.9,
+            stellarActivityScore: 0.9,
+            ageScore: 1,
+            isInHabitableZone: true,
+            hasLiquidWater: true,
+            surfaceTemperature_K: 285,
+            extinctionRiskLevel: 'none',
+            climateState: 'habitable',
+            triggered_at_yr: null,
+            biomass: 0.72,
+            civilizationTier: 1,
+          }],
+        },
+      },
+    ];
+
+    for (const item of validPayloads) {
+      const res = await postAnalyze(item.body);
+      assert.notStrictEqual(res.status, 400, `${item.label} must pass /api/analyze input validation (got 400: ${JSON.stringify(res.body)})`);
+      assert.notStrictEqual(res.status, 429, `${item.label} should not hit rate limit in 4-request test`);
+    }
+  } finally {
+    await stopChild(child);
+  }
 });

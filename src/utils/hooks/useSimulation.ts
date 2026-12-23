@@ -15,6 +15,7 @@ import { actionLog, ingestWorkerEvent } from '../../simulation/ActionLog';
 import { buildSpawnBody, nextCatalogId, type SpawnMode } from '../../simulation/spawnBody';
 import { applyStarLifecycleScrub } from '../../simulation/stellarAge';
 import { createShotHook } from '../shotHook';
+import { formatHudPhaseLabel } from '../../ui/phaseLabel';
 
 // Sub-hooks
 import { useWebSocket } from './useWebSocket';
@@ -859,14 +860,6 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
             };
 
             const coordRefSets: HudCoordRefs[] = [hudRefs, badgeCoordRefs, attitudeCoordRefs];
-            const phaseStrMap: Record<number, string> = {
-                0: 'nebula',
-                1: 'protostar',
-                2: 'main_sequence',
-                3: 'red_giant',
-                4: 'supernova',
-                5: 'remnant'
-            };
             let lastDestructionKey = '';
             let lastTrackedStar: HeroStarSystem | null = engine.heroStars[0] ?? null;
             const lastTrackedPos = new THREE.Vector3();
@@ -962,9 +955,11 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
 
                     if (selectedStarRef.current) {
                         const s = selectedStarRef.current;
-                        const sPhase = phaseStrMap[s.phase] || 'main_sequence';
-                        
-                        if (uiRefs.phase.current) uiRefs.phase.current.innerText = sPhase.replace('_', ' ').toUpperCase();
+                        const phaseLabel = formatHudPhaseLabel(s);
+
+                        if (uiRefs.phase.current && uiRefs.phase.current.innerText !== phaseLabel) {
+                            uiRefs.phase.current.innerText = phaseLabel;
+                        }
                         if (uiRefs.temp.current) uiRefs.temp.current.innerText = Math.round(s.currentTemp).toLocaleString();
                         if (uiRefs.mass.current) uiRefs.mass.current.innerText = (s.currentMass ?? s.mass).toFixed(2);
                         if (uiRefs.age.current) uiRefs.age.current.innerText = s.currentRealAge.toFixed(1);
@@ -975,7 +970,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                         if (uiRefs.timelineFill.current) uiRefs.timelineFill.current.style.width = `${perc}%`;
                         if (uiRefs.stellarSlider.current) {
                             uiRefs.stellarSlider.current.setAttribute('aria-valuenow', perc.toString());
-                            uiRefs.stellarSlider.current.setAttribute('aria-valuetext', `${perc}% of Stellar Lifecycle (${sPhase})`);
+                            uiRefs.stellarSlider.current.setAttribute('aria-valuetext', `${perc}% of Stellar Lifecycle (${phaseLabel})`);
                         }
                     }
                     if (shotHook && !shotHook.captured) {

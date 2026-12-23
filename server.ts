@@ -23,7 +23,7 @@ app.set(
 );
 
 // Security: Limit payload size to mitigate DoS risks
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: '32kb' }));
 
 const allowedOrigins = buildAllowedOrigins(process.env);
 
@@ -961,20 +961,24 @@ app.post('/api/analyze', async (req, res) => {
     return res.status(400).json({ error: 'Invalid request body.' });
   }
 
-  const { temp, mass, lum, age, phase, G, alpha } = req.body;
+  const { temp, mass, lum, age, phase, G, alpha, habitability } = req.body;
 
   // Security: Input validation and sanitization to prevent prompt injection and malformed requests
   const VALID_PHASES = [
     "Nebula", "Protostar", "Main Sequence",
-    "Red Giant", "Supernova", "Remnant"
+    "Red Giant", "Supernova", "Remnant",
+    "Planetary Nebula", "White Dwarf"
   ];
 
-  const isValidNumber = (val: any) => typeof val === 'number' && !isNaN(val) && isFinite(val);
+  const isValidNumber = (val: unknown): val is number => typeof val === 'number' && !isNaN(val) && isFinite(val);
 
-  if (!isValidNumber(temp) || temp <= 0 || temp > 1000000 ||
+  // Black hole remnants (Remnant with M >= 15 M_sun) have currentTemp === 0 K,
+  // and evolved M-dwarfs (down to 0.08 M_sun) reach ~9e6 Myr (1.65 * tau_MS).
+  const allowZeroTemp = phase === 'Remnant';
+  if (!isValidNumber(temp) || (allowZeroTemp ? temp < 0 : temp <= 0) || temp > 1000000 ||
       !isValidNumber(mass) || mass <= 0 || mass > 1000 ||
-      !isValidNumber(lum) || lum < 0 || lum > 1000000 ||
-      !isValidNumber(age) || age < 0 || age > 20000 ||
+      !isValidNumber(lum) || lum < 0 || lum > 1e9 ||
+      !isValidNumber(age) || age < 0 || age > 1e7 ||
       !isValidNumber(G) || G <= 0 || G > 100 ||
       !isValidNumber(alpha) || alpha <= 0 || alpha > 100 ||
       typeof phase !== 'string' || !VALID_PHASES.includes(phase)) {
@@ -983,6 +987,74 @@ app.post('/api/analyze', async (req, res) => {
 
   if (phase === 'Nebula' || phase === 'Protostar') {
     return res.status(400).json({ error: 'No planets exist in this phase — analysis requires Main Sequence or later.' });
+  }
+
+  // Strictly sanitize optional HabitabilityState entries before embedding in the LLM prompt
+  const VALID_EXTINCTION_RISKS = new Set([
+    'none', 'low', 'moderate', 'high', 'snowball', 'greenhouse', 'atmosphere_loss', 'sterilized'
+  ]);
+  const VALID_CLIMATE_STATES = new Set(['snowball', 'moist_greenhouse', 'habitable', 'barren']);
+  const sanitizedHabitability: Array<{
+    planet_id: string;
+    compositeScore: number;
+    orbitalScore: number;
+    thermalScore: number;
+    atmosphereScore: number;
+    stellarActivityScore: number;
+    ageScore: number;
+    isInHabitableZone: boolean;
+    hasLiquidWater: boolean;
+    surfaceTemperature_K: number;
+    extinctionRiskLevel: string;
+    climateState: string;
+    triggered_at_yr: number | null;
+    biomass: number;
+    civilizationTier: number;
+  }> = [];
+
+  if (habitability !== undefined) {
+    if (!Array.isArray(habitability) || habitability.length > 20) {
+      return res.status(400).json({ error: 'Invalid habitability payload.' });
+    }
+    const clamp01 = (v: unknown) => (isValidNumber(v) ? Math.max(0, Math.min(1, v)) : 0);
+    for (const entry of habitability) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        return res.status(400).json({ error: 'Invalid habitability entry.' });
+      }
+      const rec = entry as Record<string, unknown>;
+      const planetId = typeof rec.planet_id === 'string'
+        ? rec.planet_id.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64)
+        : '';
+      const extinctionRiskLevel = typeof rec.extinctionRiskLevel === 'string' && VALID_EXTINCTION_RISKS.has(rec.extinctionRiskLevel)
+        ? rec.extinctionRiskLevel
+        : 'none';
+      const climateState = typeof rec.climateState === 'string' && VALID_CLIMATE_STATES.has(rec.climateState)
+        ? rec.climateState
+        : 'barren';
+      sanitizedHabitability.push({
+        planet_id: planetId || 'unknown',
+        compositeScore: clamp01(rec.compositeScore),
+        orbitalScore: clamp01(rec.orbitalScore),
+        thermalScore: clamp01(rec.thermalScore),
+        atmosphereScore: clamp01(rec.atmosphereScore),
+        stellarActivityScore: clamp01(rec.stellarActivityScore),
+        ageScore: clamp01(rec.ageScore),
+        isInHabitableZone: Boolean(rec.isInHabitableZone),
+        hasLiquidWater: Boolean(rec.hasLiquidWater),
+        surfaceTemperature_K: isValidNumber(rec.surfaceTemperature_K)
+          ? Math.max(0, Math.min(100000, rec.surfaceTemperature_K))
+          : 0,
+        extinctionRiskLevel,
+        climateState,
+        triggered_at_yr: rec.triggered_at_yr === null
+          ? null
+          : (isValidNumber(rec.triggered_at_yr) ? Math.max(0, Math.min(1e14, rec.triggered_at_yr)) : null),
+        biomass: clamp01(rec.biomass),
+        civilizationTier: isValidNumber(rec.civilizationTier)
+          ? Math.max(0, Math.min(3, Math.floor(rec.civilizationTier)))
+          : 0,
+      });
+    }
   }
 
   // Security: Rate limiting by IP (evaluated after input/phase validation)
@@ -1016,7 +1088,10 @@ app.post('/api/analyze', async (req, res) => {
   });
 
   try {
-    const prompt = `Analyze a generic star based on physical constants (G=${G}, alpha=${alpha}) and its star properties (Temp=${temp}K, Mass=${mass}M, Lum=${lum}L, Age=${age}Myr, Phase=${phase}). Return a JSON with properties: planet_name (string), life_stage (number), dominant_species (string), civilization (string), biome (string).`;
+    const habitabilityBlock = sanitizedHabitability.length > 0
+      ? `\nAuthoritative HabitabilityState JSON (ground the analysis in compositeScore, isInHabitableZone, extinctionRiskLevel, and triggered_at_yr):\n${JSON.stringify(sanitizedHabitability)}`
+      : '\nNo orbiting planets currently evaluated in HabitabilityState.';
+    const prompt = `Analyze this star system based on physical constants (G=${G}, alpha=${alpha}) and star properties (Temp=${temp}K, Mass=${mass}M, Lum=${lum}L, Age=${age}Myr, Phase=${phase}).${habitabilityBlock}\nReturn a JSON object with properties: planet_name (string), life_stage (integer 0-10), dominant_species (string), civilization (string), biome (string).`;
 
     const schema = {
       type: "object",
@@ -1030,11 +1105,12 @@ app.post('/api/analyze', async (req, res) => {
       required: ["planet_name", "life_stage", "dominant_species", "civilization", "biome"],
     };
 
+    const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
     const aiPromise = ai.models.generateContent({
-      model: "gemini-2.0-flash",
+      model: geminiModel,
       contents: prompt,
       config: {
-        systemInstruction: "You are an astrobiology analytical engine. Generate creative but scientifically cohesive species and civilizations based on the star's phase, temp, and constants.",
+        systemInstruction: "You are an astrobiology analytical engine. Ground species and civilization analysis in the provided star properties and HabitabilityState JSON (including compositeScore, isInHabitableZone, extinctionRiskLevel, and triggered_at_yr).",
         responseMimeType: "application/json",
         responseSchema: schema,
         maxOutputTokens: 256, // Security: Resource exhaustion protection

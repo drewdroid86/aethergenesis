@@ -290,6 +290,7 @@ export function AetherGenesis() {
               isPaused={isPaused}
               setIsPaused={setIsPaused}
               physics={physics}
+              astrobiologyData={astrobiologyData}
               onScrubStart={onScrubStart}
               onScrubMove={onScrubMove}
               onScrubEnd={onScrubEnd}
