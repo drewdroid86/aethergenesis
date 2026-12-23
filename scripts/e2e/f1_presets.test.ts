@@ -149,3 +149,111 @@ test('F1-T4-12: Full Workload: Catalog Search -> Load Kepler-442 -> Check HZ and
   assert.ok(system.habitable_zone_inner_au > 0, 'HZ inner bound must be positive');
   assert.ok(system.habitable_zone_outer_au > system.habitable_zone_inner_au, 'HZ outer bound > inner bound');
 });
+
+test('F1-T1-7: Evolved & massive presets (Betelgeuse, Eta Carinae, Rigel) preserve phase, literature T/L/R, metallicity_Z, and presetName across applyPreset and update (Audit P0-4)', async () => {
+  const res = await fetch(`${BASE_URL}/api/catalog/presets`);
+  assert.strictEqual(res.status, 200);
+  const presets = await res.json();
+
+  const betelgeuse = presets.find((p: any) => p.name === 'Betelgeuse');
+  const etaCarinae = presets.find((p: any) => p.name === 'Eta Carinae');
+  const rigel = presets.find((p: any) => p.name === 'Rigel');
+  const cyg = presets.find((p: any) => p.name === 'Cygnus X-1');
+
+  assert.ok(betelgeuse && etaCarinae && rigel && cyg, 'Expected catalog presets must exist');
+  assert.strictEqual(betelgeuse.phase, 3, 'Betelgeuse catalog preset must specify phase 3 (RED_GIANT)');
+  assert.strictEqual(etaCarinae.phase, 2, 'Eta Carinae catalog preset must specify phase 2 (MAIN_SEQUENCE)');
+  assert.strictEqual(rigel.phase, 2, 'Rigel catalog preset must specify phase 2 (MAIN_SEQUENCE)');
+
+  const [{ createServer }, THREE] = await Promise.all([import('vite'), import('three')]);
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+  try {
+    const [{ HeroStarSystem }, { Engine }, { DEFAULT_CONSTANTS }, { PHASES }] = await Promise.all([
+      vite.ssrLoadModule('/src/rendering/systems/HeroStarSystem.ts'),
+      vite.ssrLoadModule('/src/core/engine.ts'),
+      vite.ssrLoadModule('/src/types/physics.ts'),
+      vite.ssrLoadModule('/src/core/constants.ts'),
+    ]);
+
+    const physics = { ...DEFAULT_CONSTANTS, G: 1 };
+    const camPos = new THREE.Vector3(0, 0, 20);
+    const star = new HeroStarSystem(5, physics);
+
+    // 1. Betelgeuse -> RED_GIANT at 3600 K, 126000 L☉, 764 R☉ (not a 31,000 K O-class MS dwarf)
+    star.applyPreset(betelgeuse, undefined, 5, physics);
+    assert.strictEqual(star.phase, PHASES.RED_GIANT, 'Betelgeuse must enter RED_GIANT immediately on applyPreset');
+    assert.strictEqual(star.presetName, 'Betelgeuse');
+    assert.strictEqual(star.displayName, 'Betelgeuse');
+    assert.strictEqual(star.metallicity_Z, 0.02);
+    star.update(0, 1.0, camPos, physics, undefined, 5);
+    assert.strictEqual(star.phase, PHASES.RED_GIANT, 'Betelgeuse must stay RED_GIANT after update');
+    assert.ok(Math.abs(star.currentTemp - 3600) < 5, `Betelgeuse temp should stay ~3600 K, got ${star.currentTemp}`);
+    assert.ok(Math.abs(star.currentLum - 126000) < 100, `Betelgeuse lum should stay ~126000 L☉, got ${star.currentLum}`);
+    assert.ok(Math.abs(star.currentRadius - 764) < 1, `Betelgeuse radius should stay ~764 R☉, got ${star.currentRadius}`);
+
+    // Spectral-class fallback when phase is omitted on M2Iab supergiant
+    const { phase: _omitBetelPhase, ...betelNoPhase } = betelgeuse;
+    star.applyPreset(betelNoPhase, undefined, 5, physics);
+    assert.strictEqual(star.phase, PHASES.RED_GIANT, 'M2Iab supergiant without explicit phase must still infer RED_GIANT');
+
+    // Scrubbing Betelgeuse forward to SUPERNOVA releases the RED_GIANT literature anchor
+    star.update(0, 1.1, camPos, physics, 1.25, 5);
+    assert.strictEqual(star.phase, PHASES.SUPERNOVA, 'Betelgeuse scrubbed to t=1.25 must enter SUPERNOVA');
+    assert.ok(star.currentLum >= 1e8, `Supernova luminosity must be driven by StellarPhysics, got ${star.currentLum}`);
+
+    // 2. Eta Carinae -> MAIN_SEQUENCE LBV at 30000 K, 5e6 L☉, 60 R☉, Z=0.04 (not a 0 K Black Hole)
+    star.applyPreset(etaCarinae, undefined, 5, physics);
+    star.update(0, 2.0, camPos, physics, undefined, 5);
+    assert.strictEqual(star.phase, PHASES.MAIN_SEQUENCE, 'Eta Carinae must stay in MAIN_SEQUENCE, not REMNANT/BH');
+    assert.strictEqual(star.presetName, 'Eta Carinae');
+    assert.strictEqual(star.metallicity_Z, 0.04, 'Eta Carinae metallicity_Z (0.04) must be preserved');
+    assert.ok(Math.abs(star.currentTemp - 30000) < 50, `Eta Carinae temp should stay ~30000 K, got ${star.currentTemp}`);
+    assert.ok(Math.abs(star.currentLum - 5000000) < 1000, `Eta Carinae lum should stay ~5e6 L☉, got ${star.currentLum}`);
+    assert.ok(Math.abs(star.currentRadius - 60) < 0.5, `Eta Carinae radius should stay ~60 R☉, got ${star.currentRadius}`);
+
+    // 3. Rigel -> MAIN_SEQUENCE B8Ia blue supergiant at 12100 K (not a 0 K Black Hole)
+    star.applyPreset(rigel, undefined, 5, physics);
+    star.update(0, 3.0, camPos, physics, undefined, 5);
+    assert.strictEqual(star.phase, PHASES.MAIN_SEQUENCE, 'Rigel must stay in MAIN_SEQUENCE, not REMNANT/BH');
+    assert.ok(Math.abs(star.currentTemp - 12100) < 20, `Rigel temp should stay ~12100 K, got ${star.currentTemp}`);
+    assert.ok(Math.abs(star.currentRadius - 78.9) < 0.5, `Rigel radius should stay ~78.9 R☉, got ${star.currentRadius}`);
+
+    // 4. Engine.getStellarState stays consistent across preset switches on the same HeroStarSystem
+    const fakeEngine: any = { selectedStar: star, heroStars: [star] };
+    const rigelState = Engine.prototype.getStellarState.call(fakeEngine);
+    assert.strictEqual(rigelState.phase, 'main_sequence');
+    assert.strictEqual(rigelState.spectralClass, 'B');
+    assert.strictEqual(rigelState.remnantType, undefined);
+
+    star.applyPreset(etaCarinae, undefined, 5, physics);
+    star.update(0, 3.1, camPos, physics, undefined, 5);
+    const etaState = Engine.prototype.getStellarState.call(fakeEngine);
+    assert.strictEqual(etaState.metallicity_Z, 0.04, 'Engine.getStellarState must forward star.metallicity_Z');
+    assert.ok(Math.abs(etaState.temperature_K - 30000) < 50);
+
+    star.applyPreset(betelgeuse, undefined, 5, physics);
+    star.update(0, 3.2, camPos, physics, undefined, 5);
+    const betelState = Engine.prototype.getStellarState.call(fakeEngine);
+    assert.strictEqual(betelState.phase, 'red_giant');
+    assert.strictEqual(betelState.spectralClass, 'M');
+    assert.ok(Math.abs(betelState.radius_solar - 764) < 1);
+
+    star.applyPreset(cyg, undefined, 5, physics);
+    star.update(0, 3.3, camPos, physics, undefined, 5);
+    const cygState = Engine.prototype.getStellarState.call(fakeEngine);
+    assert.strictEqual(cygState.phase, 'remnant');
+    assert.strictEqual(cygState.remnantType, 'black_hole');
+    assert.strictEqual(cygState.temperature_K, 0);
+    assert.strictEqual(cygState.luminosity_solar, 0);
+    assert.ok((cygState.schwarzschildRadius_km ?? 0) > 0, 'Black hole remnant must report positive Schwarzschild radius');
+
+    // 5. Recycling resets presetName and metallicity_Z
+    star.recycleToNewGeneration(5);
+    assert.strictEqual(star.presetName, undefined, 'recycleToNewGeneration must clear presetName');
+    assert.strictEqual(star.metallicity_Z, 0.02, 'recycleToNewGeneration must reset metallicity_Z to default 0.02');
+
+    star.dispose();
+  } finally {
+    await vite.close();
+  }
+});

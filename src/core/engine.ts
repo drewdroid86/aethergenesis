@@ -6,7 +6,16 @@ import { DysonSwarmSystem } from '../rendering/systems/DysonSwarmSystem';
 import { AsteroidBeltSystem, ASTEROID_BELT_CAPACITY } from '../rendering/systems/AsteroidBeltSystem';
 import { detectPerformanceTier, getNumStarsForTier, type PerformanceTier } from '../utils/performance';
 import { Pipeline } from '../rendering/pipeline';
-import { createStellarState, StellarState, StellarPhase, PhaseTransitionEvent, computeMainSequenceLifetime } from '../simulation/StellarPhysics';
+import {
+    createStellarState,
+    StellarState,
+    StellarPhase,
+    PhaseTransitionEvent,
+    computeMainSequenceLifetime,
+    computeSpectralClass,
+    computeRemnantType,
+    computeSchwarzschild,
+} from '../simulation/StellarPhysics';
 import { PHASES, STELLAR_CONSTANTS } from './constants';
 import { DYNAMICS_RATE, type TimeScaleMode } from '../constants/simulation';
 import { PlanetarySystem, PlanetarySystemQueue } from '../rendering/systems/PlanetarySystem';
@@ -138,35 +147,77 @@ export class Engine {
     private _cachedStarMass: number = -1;
     private _cachedStarAgeYr: number = -1;
     private _cachedStarPhase: number = -1;
+    private _cachedStarMetallicity: number = -1;
+    private _cachedStarTemp: number = -1;
+    private _cachedStarLum: number = -1;
+    private _cachedStarRadius: number = -1;
+    private _cachedStarCurrentMass: number = -1;
 
     getStellarState(): StellarState {
         const star = this.selectedStar || this.heroStars[0];
         if (star) {
             const ageYr = star.currentRealAge * 1e6;
+            const metallicity = star.metallicity_Z ?? 0.02;
+            const liveMass = Number.isFinite(star.currentMass) && star.currentMass > 0 ? star.currentMass : star.mass;
+            const liveTemp = Number.isFinite(star.currentTemp) && star.currentTemp >= 0 ? star.currentTemp : -1;
+            const liveLum = Number.isFinite(star.currentLum) && star.currentLum >= 0 ? star.currentLum : -1;
+            const liveRadius = Number.isFinite(star.currentRadius) && star.currentRadius > 0 ? star.currentRadius : -1;
             if (
                 this._cachedStellarState &&
                 this._cachedStarId === star.physicsId &&
                 this._cachedStarMass === star.mass &&
                 this._cachedStarAgeYr === ageYr &&
-                this._cachedStarPhase === star.phase
+                this._cachedStarPhase === star.phase &&
+                this._cachedStarMetallicity === metallicity &&
+                this._cachedStarTemp === liveTemp &&
+                this._cachedStarLum === liveLum &&
+                this._cachedStarRadius === liveRadius &&
+                this._cachedStarCurrentMass === liveMass
             ) {
                 return this._cachedStellarState;
             }
             const state = createStellarState(
                 star.physicsId,
                 star.mass,
-                0.02,
+                metallicity,
                 ageYr
             );
             const mappedPhase = PHASE_NUM_TO_NAME[star.phase];
             if (mappedPhase) {
                 state.phase = mappedPhase;
             }
+            state.mass_solar = liveMass;
+            if (liveTemp >= 0) state.temperature_K = liveTemp;
+            if (liveLum >= 0) state.luminosity_solar = liveLum;
+            if (liveRadius > 0) state.radius_solar = liveRadius;
+            state.spectralClass = computeSpectralClass(state.temperature_K);
+            state.absoluteMagnitude = state.luminosity_solar <= 0 ? 99 : 4.83 - 2.5 * Math.log10(state.luminosity_solar);
+            state.hrPosition = {
+                logT: state.temperature_K > 0 ? Math.log10(state.temperature_K) : 0,
+                logL: state.luminosity_solar > 0 ? Math.log10(state.luminosity_solar) : -10,
+            };
+            if (state.phase === 'remnant') {
+                const remnantType = computeRemnantType(state.mass_solar);
+                state.remnantType = remnantType;
+                if (remnantType === 'black_hole') {
+                    state.schwarzschildRadius_km = computeSchwarzschild(state.mass_solar);
+                } else {
+                    delete state.schwarzschildRadius_km;
+                }
+            } else {
+                delete state.remnantType;
+                delete state.schwarzschildRadius_km;
+            }
             this._cachedStellarState = state;
             this._cachedStarId = star.physicsId;
             this._cachedStarMass = star.mass;
             this._cachedStarAgeYr = ageYr;
             this._cachedStarPhase = star.phase;
+            this._cachedStarMetallicity = metallicity;
+            this._cachedStarTemp = liveTemp;
+            this._cachedStarLum = liveLum;
+            this._cachedStarRadius = liveRadius;
+            this._cachedStarCurrentMass = liveMass;
             return state;
         }
         return createStellarState('hero_star', 1.0, 0.02, 0);
