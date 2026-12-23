@@ -22,24 +22,52 @@ export const HZ_DIST_FADE_START = 25;
 export const HZ_DIST_FADE_END = 35;
 export const HZ_LUM_RESCALE_THRESHOLD = 0.05;
 
+export interface HabitableZoneBounds {
+    innerAU: number;
+    outerAU: number;
+    innerScene: number;
+    outerScene: number;
+    scale: number;
+    innerRadiusLocal: number;
+}
+
 /**
- * Scene-unit scale factor for GEOMETRIES.habitableZone so inner/outer edges sit at
- * rIn = sqrt(L / 1.1) * 12 and rOut = sqrt(L / 0.53) * 12, matching PlanetarySystem.
+ * Effective habitable-zone radii and shared-RingGeometry placement matching
+ * PlanetarySystem's separate max(0.001, L / flux) clamps on each edge.
+ */
+export function computeHabitableZoneBounds(luminositySolar: number): HabitableZoneBounds {
+    const safeLum = Number.isFinite(luminositySolar) && luminositySolar > 0 ? luminositySolar : 1.0;
+    const { SCENE_UNITS_PER_AU, HZ_INNER_FLUX, HZ_OUTER_FLUX } = STELLAR_CONSTANTS.VISUALS;
+    const innerAU = Math.sqrt(Math.max(0.001, safeLum / HZ_INNER_FLUX));
+    const outerAU = Math.sqrt(Math.max(0.001, safeLum / HZ_OUTER_FLUX));
+    const innerScene = innerAU * SCENE_UNITS_PER_AU;
+    const outerScene = outerAU * SCENE_UNITS_PER_AU;
+    const scale = outerScene / HZ_OUTER_AU_AT_UNIT_LUM;
+    const innerRadiusLocal = innerScene / scale;
+    return { innerAU, outerAU, innerScene, outerScene, scale, innerRadiusLocal };
+}
+
+/**
+ * Scene-unit uniform scale factor for GEOMETRIES.habitableZone placing its outer
+ * edge at rOut = sqrt(max(0.001, L / 0.53)) * 12, matching PlanetarySystem.
  */
 export function computeHabitableZoneScale(luminositySolar: number): number {
-    const safeLum = Number.isFinite(luminositySolar) && luminositySolar > 0 ? luminositySolar : 1.0;
-    const minLum = 0.001 * STELLAR_CONSTANTS.VISUALS.HZ_INNER_FLUX;
-    return Math.sqrt(Math.max(minLum, safeLum)) * STELLAR_CONSTANTS.VISUALS.SCENE_UNITS_PER_AU;
+    return computeHabitableZoneBounds(luminositySolar).scale;
 }
 
 const HZ_VS = `
+uniform float uInnerRadiusLocal;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying float vBandT;
 void main() {
     float r = length(position.xz);
-    vBandT = (r - ${HZ_INNER_AU_AT_UNIT_LUM.toFixed(6)}) / ${(HZ_OUTER_AU_AT_UNIT_LUM - HZ_INNER_AU_AT_UNIT_LUM).toFixed(6)};
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    float bandT = clamp((r - ${HZ_INNER_AU_AT_UNIT_LUM.toFixed(6)}) / ${(HZ_OUTER_AU_AT_UNIT_LUM - HZ_INNER_AU_AT_UNIT_LUM).toFixed(6)}, 0.0, 1.0);
+    vBandT = bandT;
+    float targetR = mix(uInnerRadiusLocal, ${HZ_OUTER_AU_AT_UNIT_LUM.toFixed(6)}, bandT);
+    vec2 radialXZ = position.xz * (targetR / max(r, 0.000001));
+    vec3 localPos = vec3(radialXZ.x, position.y, radialXZ.y);
+    vec4 worldPos = modelMatrix * vec4(localPos, 1.0);
     vWorldPos = worldPos.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
     gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -288,6 +316,7 @@ export class MainSequencePhase implements PhaseComponent {
             uniforms: {
                 uColor: this.surfaceUniforms.uColor,
                 uOpacity: { value: 0.0 },
+                uInnerRadiusLocal: { value: HZ_INNER_AU_AT_UNIT_LUM },
             },
             vertexShader: HZ_VS,
             fragmentShader: HZ_FS,
@@ -311,7 +340,11 @@ export class MainSequencePhase implements PhaseComponent {
         if (!this.hzMesh) return;
         const safeLum = Number.isFinite(lum) && lum > 0 ? lum : 1.0;
         this._lastHzLum = safeLum;
-        this.hzMesh.scale.setScalar(computeHabitableZoneScale(safeLum));
+        const bounds = computeHabitableZoneBounds(safeLum);
+        this.hzMesh.scale.setScalar(bounds.scale);
+        if (this._hzMat) {
+            this._hzMat.uniforms.uInnerRadiusLocal.value = bounds.innerRadiusLocal;
+        }
     }
 
     update(

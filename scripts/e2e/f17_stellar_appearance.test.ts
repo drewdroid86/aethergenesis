@@ -723,6 +723,74 @@ test('F17 (F1): habitable-zone annulus is coplanar 192-tri RingGeometry, default
     assert.ok(keysSrc.includes("case 'h':") && keysSrc.includes('setShowHabitableZoneOverlay'));
 });
 
+test('F17 (F1): habitable-zone annulus inner/outer radii match PlanetarySystem at L = 0.0007 L_sun and L = 1 L_sun', async () => {
+    const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+    try {
+        const {
+            MainSequencePhase,
+            computeHabitableZoneBounds,
+            computeHabitableZoneScale,
+        } = await vite.ssrLoadModule('/src/simulation/phases/MainSequencePhase.ts');
+
+        const parent = new THREE.Group();
+        const phase = new MainSequencePhase(1.0, 0.8);
+        phase.init(parent);
+        phase.show();
+
+        const hzMesh: THREE.Mesh = phase.hzMesh;
+        const hzMat = hzMesh.material as THREE.ShaderMaterial;
+
+        // Vertex shader remaps the shared RingGeometry inner edge via uInnerRadiusLocal
+        assert.ok(hzMat.uniforms.uInnerRadiusLocal, 'hzMat must expose uInnerRadiusLocal uniform');
+        assert.ok(hzMat.vertexShader.includes('uniform float uInnerRadiusLocal;'));
+        assert.ok(hzMat.vertexShader.includes('mix(uInnerRadiusLocal,'));
+
+        const planetarySystemBoundsAU = (lum: number) => ({
+            innerAU: Math.sqrt(Math.max(0.001, lum / 1.1)),
+            outerAU: Math.sqrt(Math.max(0.001, lum / 0.53)),
+        });
+
+        // 1. Common path: L = 1.0 L_sun unchanged
+        const solExpected = planetarySystemBoundsAU(1.0);
+        near(solExpected.innerAU, 0.9534625892, 1e-6, 'Sol PlanetarySystem rIn AU');
+        near(solExpected.outerAU, 1.3736056395, 1e-6, 'Sol PlanetarySystem rOut AU');
+        near(computeHabitableZoneScale(1.0), 12.0, 1e-6, 'Sol uniform scale = 12');
+        near(hzMesh.scale.x, 12.0, 1e-6, 'Sol mesh scale');
+        near(hzMat.uniforms.uInnerRadiusLocal.value, HZ_INNER_AU_AT_UNIT_LUM, 1e-6, 'Sol inner local radius unchanged');
+        near((hzMesh.scale.x * hzMat.uniforms.uInnerRadiusLocal.value) / 12, solExpected.innerAU, 1e-6, 'Sol rendered rIn AU');
+        near((hzMesh.scale.x * HZ_OUTER_AU_AT_UNIT_LUM) / 12, solExpected.outerAU, 1e-6, 'Sol rendered rOut AU');
+
+        // 2. Low-luminosity split-clamp regime: L = 0.0007 L_sun
+        // PlanetarySystem: rIn = sqrt(0.001) ≈ 0.031623 AU, rOut = sqrt(0.0007 / 0.53) ≈ 0.036342 AU
+        const lowExpected = planetarySystemBoundsAU(0.0007);
+        near(lowExpected.innerAU, 0.0316227766, 1e-6, 'L=0.0007 PlanetarySystem rIn AU');
+        near(lowExpected.outerAU, 0.0363421892, 1e-6, 'L=0.0007 PlanetarySystem rOut AU');
+
+        phase.update(0.016, 1.0, new THREE.Vector3(0, 2, 5), DEFAULT_CONSTANTS, 0.5, false, 2900, 0.0007, true);
+        const lowBounds = computeHabitableZoneBounds(0.0007);
+        near(lowBounds.innerAU, lowExpected.innerAU, 1e-6, 'L=0.0007 helper rIn AU');
+        near(lowBounds.outerAU, lowExpected.outerAU, 1e-6, 'L=0.0007 helper rOut AU');
+        near(hzMesh.scale.x, lowBounds.scale, 1e-6, 'L=0.0007 mesh scale');
+        near((hzMesh.scale.x * hzMat.uniforms.uInnerRadiusLocal.value) / 12, lowExpected.innerAU, 1e-6, 'L=0.0007 rendered rIn AU matches PlanetarySystem');
+        near((hzMesh.scale.x * HZ_OUTER_AU_AT_UNIT_LUM) / 12, lowExpected.outerAU, 1e-6, 'L=0.0007 rendered rOut AU matches PlanetarySystem');
+
+        // 3. Ultra-low-luminosity both-clamped regime: L = 0.0002 L_sun
+        // PlanetarySystem: rIn = rOut = sqrt(0.001) ≈ 0.031623 AU
+        const ultraLowExpected = planetarySystemBoundsAU(0.0002);
+        phase.update(0.016, 1.1, new THREE.Vector3(0, 2, 5), DEFAULT_CONSTANTS, 0.5, false, 2500, 0.0002, true);
+        const renderedUltraInAU = (hzMesh.scale.x * hzMat.uniforms.uInnerRadiusLocal.value) / 12;
+        const renderedUltraOutAU = (hzMesh.scale.x * HZ_OUTER_AU_AT_UNIT_LUM) / 12;
+        near(renderedUltraInAU, ultraLowExpected.innerAU, 1e-6, 'L=0.0002 rendered rIn AU matches PlanetarySystem');
+        near(renderedUltraOutAU, ultraLowExpected.outerAU, 1e-6, 'L=0.0002 rendered rOut AU matches PlanetarySystem');
+        assert.ok(renderedUltraInAU <= renderedUltraOutAU + 1e-9, 'annulus must never invert');
+
+        phase.dispose();
+    } finally {
+        await vite.close();
+    }
+});
+
+
 test('F17 (F2): asteroid belt uses 12 u/AU (24-42u), 3000 capacity with tier .count switching, carbonaceous albedo, uStarColor, 0.4-1.3 scale', () => {
     const scene = new THREE.Scene();
     const belt = new AsteroidBeltSystem(scene);
