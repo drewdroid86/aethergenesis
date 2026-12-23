@@ -100,6 +100,10 @@ export interface StarPreset {
 
 export class HeroStarSystem extends THREE.Group {
     physicsId: string;
+    /** Optional catalog preset display name (e.g. "Sol", "Betelgeuse", "Eta Carinae"). */
+    presetName?: string;
+    /** Authoritative stellar metallicity mass fraction Z (Solar ≈ 0.02). */
+    metallicity_Z: number = 0.02;
     velocity: THREE.Vector3 = new THREE.Vector3();
     acceleration: THREE.Vector3 = new THREE.Vector3();
     mass: number;
@@ -125,6 +129,18 @@ export class HeroStarSystem extends THREE.Group {
     private _activePhase: number = -1;
     private _lastL: number = -1;
     private _msLuminosity: number;
+    /** Literature anchor for catalog presets so evolved/massive stars preserve published T/L/R at their loaded epoch while evolving naturally when scrubbed or aged. */
+    private _presetAnchor: {
+        phase: number;
+        t: number;
+        temperature_K?: number;
+        luminosity_solar?: number;
+        radius_solar?: number;
+    } | null = null;
+
+    get displayName(): string {
+        return this.presetName || (this.physicsId ? `Star ${this.physicsId.substring(0, 6)}` : 'Host Star');
+    }
 
     // BOLT: State guards to prevent redundant Three.js updates
     private _lastOpP: number = -1;
@@ -418,6 +434,9 @@ export class HeroStarSystem extends THREE.Group {
     }
 
     public recycleToNewGeneration(cosmicAge: number, renderer?: THREE.WebGLRenderer): void {
+        this.presetName = undefined;
+        this.metallicity_Z = 0.02;
+        this._presetAnchor = null;
         this.mass = sampleKroupaMass();
         // M2: the re-key must integrate under the post-resample mass, never
         // the stale pre-recycle value — a newborn star has no mass loss yet.
@@ -488,6 +507,9 @@ export class HeroStarSystem extends THREE.Group {
     }
 
     respawn(renderer?: THREE.WebGLRenderer, cosmicAge: number = 0.0, physics: PhysicsConstants = DEFAULT_CONSTANTS): void {
+        this.presetName = undefined;
+        this.metallicity_Z = 0.02;
+        this._presetAnchor = null;
         this.mass = sampleKroupaMass();
         // M2: same post-resample sync as recycleToNewGeneration — respawn can
         // leave t < 0, in which case no StellarPhysics refresh runs before the
@@ -561,16 +583,18 @@ export class HeroStarSystem extends THREE.Group {
     }
 
     applyPreset(preset: StarPreset, renderer?: THREE.WebGLRenderer, cosmicAge: number = 5.0, physics: PhysicsConstants = DEFAULT_CONSTANTS): void {
+        this.presetName = typeof preset.name === 'string' && preset.name.trim() ? preset.name.trim() : undefined;
         const massVal = preset.mass_solar ?? preset.mass;
         if (typeof massVal === 'number' && Number.isFinite(massVal) && massVal > 0) {
             this.mass = massVal;
         }
 
         const tempVal = preset.temperature_K ?? preset.temperature;
-        if (typeof tempVal === 'number' && Number.isFinite(tempVal) && tempVal > 0) {
+        const hasValidTemp = typeof tempVal === 'number' && Number.isFinite(tempVal) && tempVal > 0;
+        if (hasValidTemp) {
             this.tHeat = tempVal;
         } else {
-            const baryonFactor = (DEFAULT_CONSTANTS.baryon || 0.05) / 0.05;
+            const baryonFactor = (physics?.baryon ?? DEFAULT_CONSTANTS.baryon ?? 0.05) / 0.05;
             this.tHeat = 5778 * Math.pow(this.mass, 0.5) * baryonFactor;
         }
         this.currentTemp = this.tHeat;
@@ -578,7 +602,9 @@ export class HeroStarSystem extends THREE.Group {
         // 10000 Myr is approximately the Sun's ~10 Gyr main-sequence lifetime (mass^-2.5 scaling).
         this.lifespanReal = 10000 * Math.pow(this.mass, -2.5);
         this.baseRadius = Math.pow(this.mass, 0.8) * STELLAR_CONSTANTS.VISUALS.WORLD_UNITS_PER_R_SUN;
-        this._msLuminosity = preset.luminosity_solar ?? computeLuminosity(this.mass);
+        const hasValidLum = typeof preset.luminosity_solar === 'number' && Number.isFinite(preset.luminosity_solar) && preset.luminosity_solar > 0;
+        const hasValidRadius = typeof preset.radius_solar === 'number' && Number.isFinite(preset.radius_solar) && preset.radius_solar > 0;
+        this._msLuminosity = hasValidLum ? preset.luminosity_solar! : computeLuminosity(this.mass);
         this.currentLum = this._msLuminosity;
 
         // Dispose old phase components
@@ -633,27 +659,52 @@ export class HeroStarSystem extends THREE.Group {
         this.isSupernovaFlashing = false;
         this._wasSupernovaFlashing = false;
 
-        // Reset real age / progress — honor explicit preset.phase / BH class first
-        // so presets like Cygnus X-1 (phase: 5, age_gyr: 0.006) enter REMNANT directly
-        // instead of being overridden into SUPERNOVA by age_gyr / lifespanReal.
-        const hasExplicitPhase = preset.phase !== undefined || preset.spectral_class === 'BH';
+        // Reset real age / progress — honor explicit preset.phase and evolved spectral classes
+        // first so presets like Cygnus X-1 (BH), Betelgeuse (M2Iab), Rigel (B8Ia), and
+        // Eta Carinae (LBV) enter their true evolutionary phase instead of being misclassified
+        // by the simplified mass^-2.5 lifetime approximation.
+        const sp = typeof preset.spectral_class === 'string' ? preset.spectral_class.trim() : '';
+        let inferredPhase: number | undefined;
+        if (preset.phase === undefined) {
+            if (preset.spectral_class === 'BH') {
+                inferredPhase = PHASES.REMNANT;
+            } else if (/^LBV$/i.test(sp)) {
+                inferredPhase = PHASES.MAIN_SEQUENCE;
+            } else if (/^[OBAFGKM]\d*(?:\.\d+)?(?:Ia\+|Ia0|Ia|Iab|Ib|II)\b/i.test(sp)) {
+                const isCoolGiant = hasValidTemp ? tempVal < 5200 : /^[KM]/i.test(sp);
+                inferredPhase = isCoolGiant ? PHASES.RED_GIANT : PHASES.MAIN_SEQUENCE;
+            }
+        }
+        const effectivePhase = preset.phase !== undefined ? preset.phase : inferredPhase;
+        const hasExplicitPhase = effectivePhase !== undefined || preset.spectral_class === 'BH';
+        const maxT = STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX;
+
         if (hasExplicitPhase) {
-            if (preset.phase === 5 || preset.phase === 'remnant' || preset.spectral_class === 'BH') {
+            if (effectivePhase === 5 || effectivePhase === 'remnant' || preset.spectral_class === 'BH') {
                 this.t = 1.55;
-            } else if (preset.phase === 4 || preset.phase === 'supernova') {
+            } else if (effectivePhase === 4 || effectivePhase === 'supernova') {
                 this.t = 1.25;
-            } else if (preset.phase === 3 || preset.phase === 'red_giant') {
-                this.t = 1.05;
+            } else if (effectivePhase === 3 || effectivePhase === 'red_giant') {
+                this.t = 1.12;
+            } else if (effectivePhase === 2 || effectivePhase === 'main_sequence') {
+                if (typeof preset.age_gyr === 'number' && Number.isFinite(preset.age_gyr)) {
+                    const rawT = Math.max(0, preset.age_gyr * 1000) / this.lifespanReal;
+                    this.t = rawT >= 0.001 && rawT < 0.99 ? rawT : (rawT >= 0.99 ? 0.85 : 0.45);
+                } else {
+                    this.t = 0.45;
+                }
+            } else if (effectivePhase === 1 || effectivePhase === 'protostar') {
+                this.t = 0.0005;
+            } else if (effectivePhase === 0 || effectivePhase === 'nebula') {
+                this.t = 0.0;
             } else if (typeof preset.age_gyr === 'number' && Number.isFinite(preset.age_gyr)) {
                 const presetAgeMyr = Math.max(0, preset.age_gyr * 1000);
-                const maxT = STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX;
                 this.t = Math.max(0.0, Math.min(maxT, presetAgeMyr / this.lifespanReal));
             } else {
                 this.t = 0.0;
             }
         } else if (typeof preset.age_gyr === 'number' && Number.isFinite(preset.age_gyr)) {
             const presetAgeMyr = Math.max(0, preset.age_gyr * 1000);
-            const maxT = STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX;
             this.t = Math.max(0.0, Math.min(maxT, presetAgeMyr / this.lifespanReal));
         } else {
             this.t = 0.0;
@@ -662,11 +713,16 @@ export class HeroStarSystem extends THREE.Group {
         this.currentRealAge = hasExplicitPhase
             ? this.t * this.lifespanReal
             : Math.min(this.t * this.lifespanReal, cosmicAgeMyr);
+        this.t = this.lifespanReal > 0 ? this.currentRealAge / this.lifespanReal : this.t;
         const effG = Math.max(0.01, physics?.G ?? 1.0);
         this.birthAge = cosmicAge - (this.currentRealAge / 1000) / effG;
 
         const age_yr = this.currentRealAge * 1e6;
-        const metallicity = (physics as any)?.metallicity ?? (DEFAULT_CONSTANTS as any).metallicity ?? 0.02;
+        const presetMetallicity = preset.metallicity_Z;
+        const metallicity = (typeof presetMetallicity === 'number' && Number.isFinite(presetMetallicity) && presetMetallicity > 0)
+            ? presetMetallicity
+            : ((physics as any)?.metallicity ?? (DEFAULT_CONSTANTS as any).metallicity ?? 0.02);
+        this.metallicity_Z = metallicity;
         const initState = createStellarState(this.physicsId, this.mass, metallicity, age_yr);
         const initialPhase = STELLAR_PHASE_TO_NUM[initState.phase];
         this.phase = initialPhase;
@@ -674,6 +730,21 @@ export class HeroStarSystem extends THREE.Group {
         this.currentLum = initState.luminosity_solar;
         this.currentMass = initState.mass_solar;
         this.currentRadius = initState.radius_solar;
+
+        if (initialPhase !== PHASES.REMNANT && (hasValidTemp || hasValidLum || hasValidRadius)) {
+            this._presetAnchor = {
+                phase: initialPhase,
+                t: this.t,
+                ...(hasValidTemp ? { temperature_K: tempVal } : {}),
+                ...(hasValidLum ? { luminosity_solar: preset.luminosity_solar } : {}),
+                ...(hasValidRadius ? { radius_solar: preset.radius_solar } : {}),
+            };
+            if (hasValidTemp) this.currentTemp = tempVal;
+            if (hasValidLum) this.currentLum = preset.luminosity_solar!;
+            if (hasValidRadius) this.currentRadius = preset.radius_solar!;
+        } else {
+            this._presetAnchor = null;
+        }
         this.transitionToPhase(initialPhase, renderer);
 
         // H-N2 fix — seed orbits from catalog literature distances when the
@@ -824,12 +895,32 @@ export class HeroStarSystem extends THREE.Group {
             luminosity_solar = remnant === 'black_hole' ? 0 : remnant === 'neutron_star' ? 0.1 : 0.01;
         }
 
-        const temperature_K = computeTemperature(luminosity_solar, radius_solar);
+        let finalRadius = radius_solar;
+        let finalLum = luminosity_solar;
+        let finalTemp = computeTemperature(luminosity_solar, radius_solar);
 
-        this.currentTemp = temperature_K;
-        this.currentLum = luminosity_solar;
+        const anchor = this._presetAnchor;
+        if (anchor && newPhase === anchor.phase) {
+            const dtAnchor = Math.abs(this.t - anchor.t);
+            const width = newPhase === PHASES.RED_GIANT ? 0.04 : 0.15;
+            const weight = dtAnchor < 1e-6 ? 1.0 : Math.exp(-Math.pow(dtAnchor / width, 2));
+            if (weight > 1e-4) {
+                if (anchor.temperature_K !== undefined) {
+                    finalTemp = finalTemp + (anchor.temperature_K - finalTemp) * weight;
+                }
+                if (anchor.luminosity_solar !== undefined) {
+                    finalLum = finalLum + (anchor.luminosity_solar - finalLum) * weight;
+                }
+                if (anchor.radius_solar !== undefined) {
+                    finalRadius = finalRadius + (anchor.radius_solar - finalRadius) * weight;
+                }
+            }
+        }
+
+        this.currentTemp = finalTemp;
+        this.currentLum = finalLum;
         this.currentMass = mass_solar;
-        this.currentRadius = radius_solar;
+        this.currentRadius = finalRadius;
 
         // BOLT: Determine current phase and handle transitions
         if (this._activePhase !== newPhase) {

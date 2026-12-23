@@ -78,7 +78,8 @@ const PRESETS = [
     habitable_zone_inner_au: 350.0,
     habitable_zone_outer_au: 620.0,
     chandrasekhar_relevant: true,
-    literature_reference: "Joyce et al. 2020"
+    literature_reference: "Joyce et al. 2020",
+    phase: 3
   },
   {
     name: "Cygnus X-1",
@@ -130,7 +131,8 @@ const PRESETS = [
     habitable_zone_inner_au: 2100.0,
     habitable_zone_outer_au: 3700.0,
     chandrasekhar_relevant: true,
-    literature_reference: "Davidson & Humphreys 1997"
+    literature_reference: "Davidson & Humphreys 1997",
+    phase: 2
   },
   {
     name: "61 Cygni A",
@@ -201,7 +203,8 @@ const PRESETS = [
     habitable_zone_inner_au: 330.0,
     habitable_zone_outer_au: 590.0,
     chandrasekhar_relevant: true,
-    literature_reference: "Przybilla et al. 2006"
+    literature_reference: "Przybilla et al. 2006",
+    phase: 2
   },
   {
     name: "TRAPPIST-1",

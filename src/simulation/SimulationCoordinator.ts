@@ -110,7 +110,7 @@ export class SimulationCoordinator {
         const perStarState = {
             id: star.physicsId,
             initialMass_solar: star.mass,
-            metallicity_Z: 0.02,
+            metallicity_Z: star.metallicity_Z ?? 0.02,
             age_yr: star.currentRealAge * 1e6,
             // M3: phase-aware mass/radius from the authoritative StellarPhysics
             // state carried by the star — not the main-sequence formulas.
