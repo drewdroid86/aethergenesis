@@ -4,6 +4,7 @@ import { Scan, Zap, Pause, Play, X, Copy, Check, Loader2, RefreshCw } from 'luci
 import { formatHudPhaseLabel } from './phaseLabel';
 import { HeroStarSystem } from '../rendering/systems/HeroStarSystem';
 import { PhysicsConstants } from '../types/physics';
+import type { HabitabilityState } from '../simulation/AstrobiologyEngine';
 
 interface GeminiAnalysisResult {
     planet_name: string;
@@ -20,6 +21,7 @@ interface InspectPanelProps {
     isPaused: boolean;
     setIsPaused: (paused: boolean) => void;
     physics: PhysicsConstants;
+    astrobiologyData?: HabitabilityState[];
     onScrubStart: (e: React.PointerEvent) => void;
     onScrubMove: (e: React.PointerEvent) => void;
     onScrubEnd: () => void;
@@ -45,6 +47,7 @@ export const InspectPanel: React.FC<InspectPanelProps> = ({
     isPaused,
     setIsPaused,
     physics,
+    astrobiologyData = [],
     onScrubStart,
     onScrubMove,
     onScrubEnd,
@@ -82,21 +85,16 @@ export const InspectPanel: React.FC<InspectPanelProps> = ({
         lastAnalysisTimeRef.current = 0;
     }, [selectedStar?.physicsId]);
 
-    // U4: Per-frame HUD phase label update via DOM ref (no React state)
+    // U4: Initial HUD phase label sync via DOM ref (per-frame updates are
+    // single-sourced in useSimulation's coordinator tick to avoid a second rAF loop).
     useEffect(() => {
-        let frameId: number;
-        const updatePhaseDomRef = () => {
-            const phaseEl = uiRefs.phase.current;
-            if (phaseEl && selectedStar) {
-                const label = formatHudPhaseLabel(selectedStar);
-                if (phaseEl.innerText !== label) {
-                    phaseEl.innerText = label;
-                }
+        const phaseEl = uiRefs.phase.current;
+        if (phaseEl && selectedStar) {
+            const label = formatHudPhaseLabel(selectedStar);
+            if (phaseEl.innerText !== label) {
+                phaseEl.innerText = label;
             }
-            frameId = requestAnimationFrame(updatePhaseDomRef);
-        };
-        updatePhaseDomRef();
-        return () => cancelAnimationFrame(frameId);
+        }
     }, [selectedStar, uiRefs.phase]);
 
     useEffect(() => {
@@ -200,6 +198,23 @@ Civilization: ${geminiData.civilization}`;
 
         try {
             setIsAnalyzing(true);
+            const habitability = astrobiologyData.slice(0, 16).map((p) => ({
+                planet_id: p.planet_id,
+                compositeScore: p.compositeScore,
+                orbitalScore: p.orbitalScore,
+                thermalScore: p.thermalScore,
+                atmosphereScore: p.atmosphereScore,
+                stellarActivityScore: p.stellarActivityScore,
+                ageScore: p.ageScore,
+                isInHabitableZone: p.isInHabitableZone,
+                hasLiquidWater: p.hasLiquidWater,
+                surfaceTemperature_K: p.surfaceTemperature_K,
+                extinctionRiskLevel: p.extinctionRiskLevel,
+                climateState: p.climateState,
+                triggered_at_yr: p.triggered_at_yr,
+                biomass: p.biomass,
+                civilizationTier: p.civilizationTier,
+            }));
             const payload = {
                 temp: Math.round(selectedStar.currentTemp),
                 mass: parseFloat((selectedStar.currentMass ?? selectedStar.mass).toFixed(2)),
@@ -207,7 +222,8 @@ Civilization: ${geminiData.civilization}`;
                 age: parseFloat(selectedStar.currentRealAge.toFixed(1)),
                 phase: formatHudPhaseLabel(selectedStar),
                 G: physics.G,
-                alpha: physics.alpha
+                alpha: physics.alpha,
+                habitability,
             };
 
             const response = await fetch('/api/analyze', {
