@@ -897,7 +897,10 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                             lastSyncedWorkerMassRef.current = currentMass;
                             nbodyWorkerRef.current.postMessage({
                                 type: 'UPDATE_CENTRAL_MASS',
-                                payload: { centralMass_solar: currentMass }
+                                payload: {
+                                    centralMass_solar: currentMass,
+                                    rescaleVelocities: Boolean(engine.isScrubbing),
+                                }
                             });
                         }
                     }

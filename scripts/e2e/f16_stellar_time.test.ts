@@ -76,7 +76,9 @@ test('recycle budget: stars that finish together recycle at most MAX_RECYCLES_PE
         const stars = Array.from({ length: 5 }, () => {
             const star = new HeroStarSystem(5, physics);
             // Sub-black-hole remnant one frame from LIFECYCLE_MAX (no cosmicAge: t += delta*200/lifespan).
-            Object.assign(star, { mass: 1, lifespanReal: 10000, t: STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX - 0.001 });
+            // Pin _activePhase/phase to REMNANT (5) so stars do not randomly start in RED_GIANT
+            // and fire an extra onRecycle transition on exiting RED_GIANT during frame 1.
+            Object.assign(star, { mass: 1, lifespanReal: 10000, t: STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX - 0.001, _activePhase: 5, phase: 5 });
             star.onRecycle = (s: unknown) => { recycled.push(s); };
             return star;
         });
