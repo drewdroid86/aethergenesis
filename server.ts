@@ -275,15 +275,18 @@ app.get('/api/catalog/search', async (req, res) => {
   const massMin = massMinRaw ? parseFloat(massMinRaw as string) : undefined;
   const massMax = massMaxRaw ? parseFloat(massMaxRaw as string) : undefined;
   const distMax = distMaxRaw ? parseFloat(distMaxRaw as string) : undefined;
-  const limit = limitRaw ? Math.min(20, parseInt(limitRaw as string)) : 10;
+  const limitRawNum = limitRaw ? parseInt(limitRaw as string, 10) : 10;
+  const limit = Number.isNaN(limitRawNum) ? NaN : Math.min(20, limitRawNum);
 
   // Validation
   if ((massMin !== undefined && (isNaN(massMin) || massMin < 0)) ||
       (massMax !== undefined && (isNaN(massMax) || massMax < 0)) ||
       (distMax !== undefined && (isNaN(distMax) || distMax < 0)) ||
-      (isNaN(limit) || limit < 0)) {
+      (isNaN(limit) || limit < 1)) {
     return res.status(400).json({ error: 'Invalid parameters' });
   }
+
+  const simbadBaseUrl = (process.env.SIMBAD_BASE_URL || 'https://simbad.u-strasbg.fr/simbad/sim-tap/sync').trim();
 
   // If search by name
   if (name) {
@@ -309,7 +312,7 @@ app.get('/api/catalog/search', async (req, res) => {
     try {
       const safeName = name.substring(0, 64).replace(/'/g, "''");
       const adql = `SELECT TOP 1 main_id, sp_type, plx_value FROM basic WHERE main_id = '${safeName}' OR main_id LIKE '% ${safeName}'`;
-      const url = `https://simbad.u-strasbg.fr/simbad/sim-tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=json&QUERY=${encodeURIComponent(adql)}`;
+      const url = `${simbadBaseUrl}?REQUEST=doQuery&LANG=ADQL&FORMAT=json&QUERY=${encodeURIComponent(adql)}`;
       
       const response = await fetchWithTimeout(url);
       if (response.status === 200) {
@@ -336,7 +339,7 @@ app.get('/api/catalog/search', async (req, res) => {
             known_planets: 0,
             habitable_zone_inner_au: innerHz,
             habitable_zone_outer_au: outerHz,
-            chandrasekhar_relevant: params.mass_solar > 0.8,
+            chandrasekhar_relevant: params.mass_solar > 8.0,
             literature_reference: 'Simbad Database & Observational Catalog',
             source: 'SIMBAD',
           }];
@@ -351,6 +354,12 @@ app.get('/api/catalog/search', async (req, res) => {
   }
 
   // General search
+  const filterCacheKey = `filter:${spectralClass ?? ''}:${massMin ?? ''}:${massMax ?? ''}:${distMax ?? ''}:${limit}`;
+  const cachedFilter = simbadSearchCache.get(filterCacheKey);
+  if (cachedFilter) {
+    return res.json(cachedFilter);
+  }
+
   // Try SIMBAD
   try {
     const filters = ["sp_type IS NOT NULL", "plx_value IS NOT NULL", "plx_value > 0"];
@@ -364,7 +373,7 @@ app.get('/api/catalog/search', async (req, res) => {
     }
 
     const adql = `SELECT TOP 50 main_id, sp_type, plx_value FROM basic WHERE ${filters.join(' AND ')}`;
-    const url = `https://simbad.u-strasbg.fr/simbad/sim-tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=json&QUERY=${encodeURIComponent(adql)}`;
+    const url = `${simbadBaseUrl}?REQUEST=doQuery&LANG=ADQL&FORMAT=json&QUERY=${encodeURIComponent(adql)}`;
     
     const response = await fetchWithTimeout(url);
     if (response.status === 200) {
@@ -393,6 +402,7 @@ app.get('/api/catalog/search', async (req, res) => {
 
           if (results.length >= limit) break;
         }
+        simbadSearchCache.set(filterCacheKey, results);
         return res.json(results);
       }
     }

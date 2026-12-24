@@ -14,7 +14,7 @@ const PRESETS = [
     known_planets: 8,
     habitable_zone_inner_au: 0.95,
     habitable_zone_outer_au: 1.37,
-    chandrasekhar_relevant: true,
+    chandrasekhar_relevant: false,
     literature_reference: "Carroll & Ostlie §13.2",
     planets: [
       { name: "Mercury", distance_au: 0.39, mass_earth: 0.055, radius_earth: 0.383, type: "rocky" },
@@ -61,7 +61,7 @@ const PRESETS = [
     known_planets: 0,
     habitable_zone_inner_au: 4.8,
     habitable_zone_outer_au: 8.5,
-    chandrasekhar_relevant: true,
+    chandrasekhar_relevant: false,
     literature_reference: "Liebert et al. 2005"
   },
   {
@@ -186,7 +186,7 @@ const PRESETS = [
     known_planets: 0,
     habitable_zone_inner_au: 6.0,
     habitable_zone_outer_au: 10.7,
-    chandrasekhar_relevant: true,
+    chandrasekhar_relevant: false,
     literature_reference: "Yoon et al. 2010"
   },
   {
@@ -251,7 +251,7 @@ const PRESETS = [
     ]
   },
   {
-    name: "Kepler-22b",
+    name: "Kepler-22",
     spectral_class: "G5V",
     mass_solar: 0.97,
     luminosity_solar: 0.79,
@@ -263,7 +263,7 @@ const PRESETS = [
     known_planets: 1,
     habitable_zone_inner_au: 0.85,
     habitable_zone_outer_au: 1.2,
-    chandrasekhar_relevant: true,
+    chandrasekhar_relevant: false,
     literature_reference: "Borucki et al. 2012",
     planets: [
       { name: "Kepler-22b", distance_au: 0.849, mass_earth: 8.3, radius_earth: 2.4, type: "rocky" }
@@ -284,6 +284,25 @@ function estimateParams(spType) {
   if (!spType) return { mass_solar: mass, temperature_K: temp, radius_solar: rad, luminosity_solar: lum, metallicity_Z: metallicity };
 
   const cleanSp = spType.trim().toUpperCase();
+
+  // White dwarf spectral classes (Sion et al. 1983): DA, DB, DC, DO, DQ, DZ, DX
+  // Temperature index N encodes T_eff ≈ 50400 / N (e.g. DA2 ≈ 25,200 K).
+  const wdMatch = cleanSp.match(/^D[ABCOQZX]([0-9](?:\.[0-9]+)?)?/);
+  if (wdMatch) {
+    const idx = wdMatch[1] ? parseFloat(wdMatch[1]) : 5;
+    temp = idx > 0 ? Math.max(3500, Math.min(100000, 50400 / idx)) : 25000;
+    mass = 0.60;
+    rad = 0.012;
+    lum = (rad * rad) * Math.pow(temp / 5778, 4);
+    return {
+      mass_solar: Number(mass.toFixed(2)),
+      temperature_K: Math.round(temp),
+      radius_solar: Number(rad.toFixed(4)),
+      luminosity_solar: Number(lum.toFixed(6)),
+      metallicity_Z: metallicity
+    };
+  }
+
   const match = cleanSp.match(/^([OBAFGKM])([0-9])?/);
   if (match) {
     const letter = match[1];
@@ -326,16 +345,17 @@ function estimateParams(spType) {
     rad = rRange[1] + (rRange[0] - rRange[1]) * ((10 - num) / 10);
 
     // Morgan-Keenan luminosity classes:
-    // I / Ia / Ib: Supergiants (x100 rad, x10 mass)
-    // II: Bright Giants (x25 rad, x4 mass)
-    // III: Giants (x10 rad, x1.5 mass)
-    // IV: Subgiants (x2 rad, x1.2 mass)
+    // I / Ia / Ib: Supergiants (capped realistically for hot O/B vs cool M/K supergiants)
+    // II: Bright Giants
+    // III: Giants
+    // IV: Subgiants
     // V: Main Sequence (default 1x)
-    // VI: Subdwarfs (x0.8 rad, x0.9 mass)
-    // VII: White Dwarfs (x0.01 rad)
+    // VI: Subdwarfs
+    // VII: White Dwarfs (floored to positive degenerate radius)
+    const isHotMassive = letter === 'O' || letter === 'B';
     if (/(?<![IV])VII(?![IV])/i.test(cleanSp)) {
-      rad = rad * 0.01;
-      mass = mass * 0.6;
+      rad = Math.max(0.008, rad * 0.01);
+      mass = Math.max(0.2, Math.min(1.4, mass * 0.6));
     } else if (/(?<![IV])VI(?![IV])/i.test(cleanSp)) {
       rad = rad * 0.8;
       mass = mass * 0.9;
@@ -343,15 +363,18 @@ function estimateParams(spType) {
       rad = rad * 2;
       mass = mass * 1.2;
     } else if (/(?<![IV])III(?![IV])/i.test(cleanSp)) {
-      rad = rad * 10;
+      rad = rad * (isHotMassive ? 3 : 10);
       mass = mass * 1.5;
     } else if (/(?<![IV])II(?![IV])/i.test(cleanSp)) {
-      rad = rad * 25;
-      mass = mass * 4;
+      rad = rad * (isHotMassive ? 5 : 25);
+      mass = mass * (isHotMassive ? 1.5 : 4);
     } else if (/(?<![IV])I(?![IV])/i.test(cleanSp)) {
-      rad = rad * 100;
-      mass = mass * 10;
+      rad = rad * (isHotMassive ? 6 : 100);
+      mass = mass * (isHotMassive ? 1.5 : 10);
     }
+
+    mass = Math.max(0.08, Math.min(100, mass));
+    rad = Math.max(0.005, Math.min(1000, rad));
 
     const T_sun = 5778;
     lum = (rad * rad) * Math.pow(temp / T_sun, 4);
@@ -360,7 +383,7 @@ function estimateParams(spType) {
   return {
     mass_solar: Number(mass.toFixed(2)),
     temperature_K: Math.round(temp),
-    radius_solar: Number(rad.toFixed(2)),
+    radius_solar: rad < 0.05 ? Number(rad.toFixed(4)) : Number(rad.toFixed(2)),
     luminosity_solar: Number(lum.toFixed(4)),
     metallicity_Z: metallicity
   };

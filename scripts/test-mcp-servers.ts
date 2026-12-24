@@ -316,6 +316,41 @@ async function runMcpTests() {
   assert(JSON.parse(histBRes.result.content[0].text).length === 0, 'Session B must have 0 phase transitions when alternating with Session A');
   console.log('  ✔ Alternating states from two sessions produce zero fake phase transitions');
 
+  // Test 3.4: Cross-star selection within one session never records bogus negative-duration transitions
+  const sendStarState = (sock: WebSocket, id: string, phase: string, age: number) => {
+    sock.send(JSON.stringify({
+      type: 'state',
+      data: {
+        timestamp_ms: Date.now(),
+        stellar: { id, phase, spectralClass: 'G2V', mass_solar: 1, luminosity_solar: 1, radius_solar: 1, temperature_K: 5778, age_yr: age, sim_time_yr: age },
+        orbital: [],
+        astrobiology: [],
+      },
+    }));
+  };
+  sendStarState(clientA, 'star_alpha', 'main_sequence', 5e9);
+  sendStarState(clientA, 'star_beta', 'red_giant', 1e9); // switching stars with lower age must NOT log a transition
+  sendStarState(clientA, 'star_beta', 'remnant', 1.2e9); // real transition on star_beta (+0.2 Gyr)
+  await new Promise(r => setTimeout(r, 150));
+
+  const betaHistRes = await liveSimClient.sendRequest('tools/call', { name: 'get_phase_history', arguments: { session_id: helloA.sessionId, star_id: 'star_beta' } });
+  const betaHist = JSON.parse(betaHistRes.result.content[0].text);
+  assert(betaHist.length === 1 && betaHist[0].phase === 'remnant' && betaHist[0].duration_yr > 0, `star_beta must log exactly 1 positive-duration transition, got ${JSON.stringify(betaHist)}`);
+  assert(ambiguousRes.result.isError === true, 'ambiguous session error must set MCP isError: true');
+  console.log('  ✔ Per-star phaseHistory isolates star switches and filters by star_id');
+
+  // Test 4: Catalog estimator & preset hygiene (P2)
+  const { PRESETS, estimateParams } = await import('../server/shared/stellarCatalog.mjs');
+  assert(PRESETS.some((p: any) => p.name === 'Kepler-22'), 'Preset star must be named Kepler-22 (not planet Kepler-22b)');
+  assert(PRESETS.find((p: any) => p.name === 'Sun')?.chandrasekhar_relevant === false, 'Sun (1 M_sun) must not be chandrasekhar_relevant');
+  const da2 = estimateParams('DA2');
+  assert(da2.temperature_K > 20000 && da2.radius_solar < 0.05 && da2.radius_solar > 0, `DA2 white dwarf must not fall back to Sun clone: ${JSON.stringify(da2)}`);
+  const o9ia = estimateParams('O9Ia');
+  assert(o9ia.mass_solar <= 100 && o9ia.radius_solar <= 1000, `O9Ia supergiant must stay physically bounded: ${JSON.stringify(o9ia)}`);
+  const m5vii = estimateParams('M5VII');
+  assert(m5vii.radius_solar > 0, `M5VII white dwarf must never round radius_solar to 0: ${JSON.stringify(m5vii)}`);
+  console.log('  ✔ Catalog presets and estimateParams (DA2/O9Ia/M5VII) passed');
+
   clientA.close();
   clientB.close();
   liveSimClient.close();

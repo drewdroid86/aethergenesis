@@ -231,7 +231,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 
 // Handle tool calls
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const { name, arguments: args } = request.params;
+  const name = request.params.name;
+  const args = request.params.arguments ?? {};
 
   try {
     if (name === 'get_preset_library') {
@@ -316,7 +317,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                   known_planets: 0,
                   habitable_zone_inner_au: innerHz,
                   habitable_zone_outer_au: outerHz,
-                  chandrasekhar_relevant: params.mass_solar > 0.8,
+                  chandrasekhar_relevant: params.mass_solar > 8.0,
                   literature_reference: 'Simbad Database & Observational Catalog',
                   source: 'SIMBAD',
                 }),
@@ -330,6 +331,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       // Explicit 404 if not found in presets or SIMBAD
       return {
+        isError: true,
         content: [
           {
             type: 'text',
@@ -440,6 +442,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     throw new Error(`Unknown tool: ${name}`);
   } catch (error) {
     return {
+      isError: true,
       content: [
         {
           type: 'text',

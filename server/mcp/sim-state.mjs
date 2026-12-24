@@ -113,29 +113,46 @@ function connectWebSocket() {
         pruneStaleSessions(now);
         const existing = sessions.get(msg.sessionId) || {
           state: null,
+          lastStarId: null,
           lastPhase: null,
           lastPhaseStartTime: null,
           phaseHistory: [],
+          phaseHistoryByStar: new Map(),
           lastSeen: now,
         };
         existing.state = msg.data;
         existing.lastSeen = now;
 
-        // Track phase transitions per session automatically
+        // Track phase transitions per star within each session so selecting a different
+        // star never records a bogus cross-star transition or negative duration_yr.
         if (existing.state && existing.state.stellar) {
+          const starId = typeof existing.state.stellar.id === 'string' && existing.state.stellar.id
+            ? existing.state.stellar.id
+            : '__default__';
           const currentPhase = existing.state.stellar.phase;
           const currentAge = existing.state.stellar.age_yr || 0;
 
-          if (existing.lastPhase !== null && existing.lastPhase !== currentPhase) {
-            const duration = existing.lastPhaseStartTime !== null ? (currentAge - existing.lastPhaseStartTime) : null;
-            if (existing.phaseHistory.length >= 200) existing.phaseHistory.shift();
-            existing.phaseHistory.push({
+          if (existing.lastStarId !== starId) {
+            existing.lastStarId = starId;
+            existing.lastPhase = currentPhase;
+            existing.lastPhaseStartTime = currentAge;
+          } else if (existing.lastPhase !== null && existing.lastPhase !== currentPhase) {
+            const rawDuration = existing.lastPhaseStartTime !== null ? (currentAge - existing.lastPhaseStartTime) : null;
+            const duration = rawDuration !== null && rawDuration >= 0 ? rawDuration : null;
+            const entryEvent = {
+              star_id: starId,
               phase: currentPhase,
               triggered_at_yr: currentAge,
               trigger_condition: 'Stellar evolution threshold reached',
               duration_yr: duration,
               sim_time_yr: existing.state.stellar.sim_time_yr || 0
-            });
+            };
+            if (existing.phaseHistory.length >= 200) existing.phaseHistory.shift();
+            existing.phaseHistory.push(entryEvent);
+            const starHist = existing.phaseHistoryByStar.get(starId) || [];
+            if (starHist.length >= 200) starHist.shift();
+            starHist.push(entryEvent);
+            existing.phaseHistoryByStar.set(starId, starHist);
             existing.lastPhaseStartTime = currentAge;
           } else if (existing.lastPhase === null) {
             existing.lastPhaseStartTime = currentAge;
@@ -262,6 +279,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const resolved = resolveSession(args?.session_id);
     if (resolved.error) {
       return {
+        isError: true,
         content: [
           {
             type: 'text',
@@ -312,6 +330,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
     if (!latestState) {
       return {
+        isError: true,
         content: [
           {
             type: 'text',
@@ -349,11 +368,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
 
     if (name === 'get_phase_history') {
+      const requestedStarId = typeof args.star_id === 'string' && args.star_id.trim() ? args.star_id.trim() : null;
+      const history = requestedStarId
+        ? (entry.phaseHistoryByStar?.get(requestedStarId) || [])
+        : entry.phaseHistory;
       return {
         content: [
           {
             type: 'text',
-            text: JSON.stringify(entry.phaseHistory),
+            text: JSON.stringify(history),
           },
         ],
       };
@@ -373,6 +396,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     throw new Error(`Unknown tool: ${name}`);
   } catch (error) {
     return {
+      isError: true,
       content: [
         {
           type: 'text',
