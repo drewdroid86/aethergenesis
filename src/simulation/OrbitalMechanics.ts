@@ -62,14 +62,61 @@ export function solveKepler(M: number, e: number, tolerance: number = 1e-6, maxI
 }
 
 /**
+ * Solves Hyperbolic Kepler's Equation M = e*sinh(H) - H for Hyperbolic Anomaly (H)
+ * using the Newton-Raphson method.
+ * @param M Hyperbolic Mean Anomaly in radians
+ * @param e Eccentricity (e > 1)
+ * @param tolerance Max error tolerance
+ * @param maxIter Maximum iterations
+ * @returns Hyperbolic Anomaly (H) in radians
+ */
+export function solveHyperbolicKepler(M: number, e: number, tolerance: number = 1e-6, maxIter: number = 30): number {
+    if (!Number.isFinite(M) || !Number.isFinite(e) || e <= 1 || !Number.isFinite(tolerance) || tolerance <= 0) return NaN;
+    let H = Math.asinh(M / e);
+    let F = e * Math.sinh(H) - H - M;
+    let i = 0;
+
+    while (Math.abs(F) > tolerance && i < maxIter) {
+        const denom = e * Math.cosh(H) - 1.0;
+        if (Math.abs(denom) < 1e-12) break;
+        H = H - F / denom;
+        F = e * Math.sinh(H) - H - M;
+        i++;
+    }
+
+    return H;
+}
+
+const NAN_CARTESIAN: { position: Vector3; velocity: Vector3 } = {
+    position: { x: NaN, y: NaN, z: NaN },
+    velocity: { x: NaN, y: NaN, z: NaN },
+};
+
+/**
  * Converts Keplerian orbital elements to Cartesian state vectors (position and velocity).
+ * Supports both elliptical (0 <= e < 1, a > 0) and hyperbolic (e > 1, a < 0) trajectories.
  * @param elements Keplerian elements (angles in degrees, distance in AU)
  * @param centralMass_solar Mass of the central body in solar masses
  * @returns Object containing position (AU) and velocity (AU/yr) vectors
  */
 export function keplerianToCartesian(elements: KeplerianElements, centralMass_solar: number): { position: Vector3, velocity: Vector3 } {
     const a = elements.semiMajorAxis_au;
-    const e = Math.max(0, Math.min(0.9999, elements.eccentricity));
+    const rawE = elements.eccentricity;
+    if (
+        !Number.isFinite(a) || a === 0 ||
+        !Number.isFinite(rawE) || rawE < 0 ||
+        !Number.isFinite(centralMass_solar) || centralMass_solar <= 0 ||
+        !Number.isFinite(elements.inclination_deg) ||
+        !Number.isFinite(elements.longitudeOfAscendingNode_deg) ||
+        !Number.isFinite(elements.argumentOfPeriapsis_deg) ||
+        !Number.isFinite(elements.meanAnomaly_deg)
+    ) {
+        return {
+            position: { ...NAN_CARTESIAN.position },
+            velocity: { ...NAN_CARTESIAN.velocity },
+        };
+    }
+
     const i = elements.inclination_deg * (Math.PI / 180.0);
     const Omega = elements.longitudeOfAscendingNode_deg * (Math.PI / 180.0);
     const omega = elements.argumentOfPeriapsis_deg * (Math.PI / 180.0);
@@ -79,24 +126,48 @@ export function keplerianToCartesian(elements: KeplerianElements, centralMass_so
     // G = 4 * pi^2 (approx 39.478)
     const mu = 4.0 * Math.PI * Math.PI * centralMass_solar;
 
-    // 1. Solve Kepler's equation for Eccentric Anomaly E
-    const E = solveKepler(M, e);
+    const isHyperbolic = rawE > 1.0 || (rawE >= 0.9999 && a < 0);
+    let r: number;
+    let nu: number;
+    let p: number;
+    let e: number;
 
-    // 2. Compute True Anomaly nu using stable atan2
-    const nu = 2.0 * Math.atan2(Math.sqrt(1.0 + e) * Math.sin(E / 2.0), Math.sqrt(1.0 - e) * Math.cos(E / 2.0));
+    if (isHyperbolic) {
+        e = Math.max(1.0001, rawE);
+        const absA = Math.abs(a);
+        const H = solveHyperbolicKepler(M, e);
+        nu = 2.0 * Math.atan2(
+            Math.sqrt(e + 1.0) * Math.sinh(H / 2.0),
+            Math.sqrt(e - 1.0) * Math.cosh(H / 2.0)
+        );
+        r = absA * (e * Math.cosh(H) - 1.0);
+        p = absA * (e * e - 1.0);
+    } else {
+        if (a <= 0) {
+            return {
+                position: { ...NAN_CARTESIAN.position },
+                velocity: { ...NAN_CARTESIAN.velocity },
+            };
+        }
+        e = Math.max(0, Math.min(0.9999, rawE));
+        // 1. Solve Kepler's equation for Eccentric Anomaly E
+        const E = solveKepler(M, e);
+        // 2. Compute True Anomaly nu using stable atan2
+        nu = 2.0 * Math.atan2(Math.sqrt(1.0 + e) * Math.sin(E / 2.0), Math.sqrt(1.0 - e) * Math.cos(E / 2.0));
+        // 3. Distance to central body
+        r = a * (1.0 - e * Math.cos(E));
+        // Semi-latus rectum
+        p = a * (1.0 - e * e);
+    }
 
-    // 3. Distance to central body
-    const r = a * (1.0 - e * Math.cos(E));
-
-    // 4. Position in orbital plane (P, Q, W)
+    // 4. Position and velocity in orbital plane (P, Q, W)
     // P points towards periapsis, Q is orthogonal in orbital plane
     const p_x = r * Math.cos(nu);
     const p_y = r * Math.sin(nu);
 
-    // Velocity in orbital plane (radial/transverse form via semi-latus rectum)
-    const p = a * (1.0 - e * e);
-    const v_x = Math.sqrt(mu / p) * -Math.sin(nu);
-    const v_y = Math.sqrt(mu / p) * (e + Math.cos(nu));
+    const vScale = Math.sqrt(mu / p);
+    const v_x = vScale * -Math.sin(nu);
+    const v_y = vScale * (e + Math.cos(nu));
 
     // 5. Transform to 3D space (Euler rotations)
     // Rotation matrices: Rz(-Omega) * Rx(-i) * Rz(-omega)

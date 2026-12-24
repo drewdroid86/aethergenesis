@@ -656,7 +656,7 @@ app.get('/api/horizons/search', async (req, res) => {
     try {
       const epoch = '2000-01-01';
       const stopStr = '2000-01-02';
-      const url = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(bodyId)}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES`;
+      const url = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(bodyId)}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES&OUT_UNITS=AU-D`;
       
       const response = await fetchHorizonsWithRetry(url);
       if (response.status !== 200) {
@@ -705,7 +705,7 @@ app.get('/api/horizons/search', async (req, res) => {
             });
           }
           const bestRecord = selection.record;
-          const retryUrl = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(bestRecord + ';')}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES`;
+          const retryUrl = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(bestRecord + ';')}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES&OUT_UNITS=AU-D`;
           const retryRes = await fetchHorizonsWithRetry(retryUrl);
           if (retryRes.status !== 200) {
             if (fallback) {
@@ -756,7 +756,7 @@ app.get('/api/horizons/search', async (req, res) => {
         // COMMAND='1P' resolves directly to Kerberos). Retry via the
         // small-body index search form (trailing ';'), which returns a
         // disambiguation list, and select the unambiguous designation match.
-        const indexUrl = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(bodyId + ';')}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES`;
+        const indexUrl = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(bodyId + ';')}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES&OUT_UNITS=AU-D`;
         const indexRes = await fetchHorizonsWithRetry(indexUrl);
         if (indexRes.status !== 200) {
           if (fallback) {
@@ -787,7 +787,7 @@ app.get('/api/horizons/search', async (req, res) => {
           });
         }
         candidateLabels = indexCandidates.map((c) => c.label);
-        const recordUrl = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(indexSelection.record + ';')}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES`;
+        const recordUrl = `${HORIZONS_API_URL}?format=json&EPHEM_TYPE=ELEMENTS&COMMAND='${encodeURIComponent(indexSelection.record + ';')}'&MAKE_EPHEM=YES&CENTER=500@10&START_TIME=${epoch}&STOP_TIME=${stopStr}&STEP_SIZE=1d&OBJ_DATA=YES&OUT_UNITS=AU-D`;
         const recordRes = await fetchHorizonsWithRetry(recordUrl);
         if (recordRes.status !== 200) {
           if (fallback) {
