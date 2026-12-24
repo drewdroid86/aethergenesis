@@ -425,5 +425,64 @@ test('F6-17: HeroStarSystem applyPreset and cosmic lifecycle preserve Black Hole
   assert.ok(heroSrc.includes('this.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE'), 'HeroStarSystem must guard Black Hole persistence');
 });
 
+test('F6-18: All Horizons ELEMENTS URLs in server.ts request OUT_UNITS=AU-D (Audit P1-9)', () => {
+  const serverSrc = fs.readFileSync('server.ts', 'utf8');
+  const horizonsLines = serverSrc.split('\n').filter((line) => line.includes('HORIZONS_API_URL') && line.includes('EPHEM_TYPE=ELEMENTS'));
+  assert.strictEqual(horizonsLines.length, 4, 'Expected 4 Horizons ELEMENTS request URLs in server.ts');
+  for (const line of horizonsLines) {
+    assert.ok(line.includes('OUT_UNITS=AU-D'), `Horizons URL must request OUT_UNITS=AU-D: ${line.trim()}`);
+  }
+});
 
+test('F6-19: keplerianToCartesian solves hyperbolic trajectories (1I/Oumuamua) with exact vis-viva energy and guards invalid inputs (Audit P1-9)', () => {
+  const a = -1.272;
+  const e = 1.201;
+  const mu = 4 * Math.PI * Math.PI * 1.0;
 
+  // Perihelion (M = 0)
+  const atPeri = keplerianToCartesian({
+    semiMajorAxis_au: a,
+    eccentricity: e,
+    inclination_deg: 122.74,
+    longitudeOfAscendingNode_deg: 24.6,
+    argumentOfPeriapsis_deg: 241.7,
+    meanAnomaly_deg: 0,
+  }, 1.0);
+  const rPeri = Math.hypot(atPeri.position.x, atPeri.position.y, atPeri.position.z);
+  const vPeri = Math.hypot(atPeri.velocity.x, atPeri.velocity.y, atPeri.velocity.z);
+  const expectedQ = Math.abs(a) * (e - 1);
+  assert.ok(Number.isFinite(rPeri) && Number.isFinite(vPeri), 'Hyperbolic state at perihelion must be finite');
+  assert.ok(Math.abs(rPeri - expectedQ) < 1e-6, `Expected perihelion q=${expectedQ}, got ${rPeri}`);
+  const energyPeri = 0.5 * vPeri * vPeri - mu / rPeri;
+  const expectedEnergy = -mu / (2 * a); // positive for hyperbolic a < 0
+  assert.ok(energyPeri > 0, 'Hyperbolic specific orbital energy must be positive (unbound)');
+  assert.ok(Math.abs(energyPeri - expectedEnergy) < 1e-6, `Vis-viva mismatch at perihelion: ${energyPeri} vs ${expectedEnergy}`);
+
+  // Off-perihelion (M = 35 deg)
+  const offPeri = keplerianToCartesian({
+    semiMajorAxis_au: a,
+    eccentricity: e,
+    inclination_deg: 122.74,
+    longitudeOfAscendingNode_deg: 24.6,
+    argumentOfPeriapsis_deg: 241.7,
+    meanAnomaly_deg: 35,
+  }, 1.0);
+  const rOff = Math.hypot(offPeri.position.x, offPeri.position.y, offPeri.position.z);
+  const vOff = Math.hypot(offPeri.velocity.x, offPeri.velocity.y, offPeri.velocity.z);
+  assert.ok(rOff > expectedQ, 'Off-perihelion hyperbolic distance must exceed perihelion q');
+  const energyOff = 0.5 * vOff * vOff - mu / rOff;
+  assert.ok(Math.abs(energyOff - expectedEnergy) < 1e-5, `Vis-viva energy must be conserved along hyperbola: ${energyOff} vs ${expectedEnergy}`);
+
+  // Invalid inputs return NaN rather than silently fabricating orbits
+  const zeroMass = keplerianToCartesian({
+    semiMajorAxis_au: 1.0, eccentricity: 0.1, inclination_deg: 0,
+    longitudeOfAscendingNode_deg: 0, argumentOfPeriapsis_deg: 0, meanAnomaly_deg: 0,
+  }, 0);
+  assert.ok(Number.isNaN(zeroMass.position.x), 'centralMass_solar <= 0 must return NaN position');
+
+  const negEllipticalA = keplerianToCartesian({
+    semiMajorAxis_au: -1.0, eccentricity: 0.2, inclination_deg: 0,
+    longitudeOfAscendingNode_deg: 0, argumentOfPeriapsis_deg: 0, meanAnomaly_deg: 0,
+  }, 1.0);
+  assert.ok(Number.isNaN(negEllipticalA.position.x), 'Elliptical orbit with a <= 0 must return NaN position');
+});

@@ -23,6 +23,15 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-23 — Add OUT_UNITS=AU-D to Horizons URLs and support hyperbolic Keplerian orbits (Audit P1-9) (Antigravity)
+- **Cause:** (1) All 4 JPL Horizons `EPHEM_TYPE=ELEMENTS` request URLs in `server.ts` omitted `OUT_UNITS=AU-D` (unlike `server/mcp/nasa-horizons.mjs`), causing live Horizons responses to return `A` and `QR` in kilometers rather than AU. (2) `keplerianToCartesian` in `src/simulation/OrbitalMechanics.ts` clamped `e <= 0.9999` and assumed `a > 0`, producing `NaN` for hyperbolic comets (`e > 1`, `a < 0`, e.g., `1I/'Oumuamua`) or `centralMass_solar <= 0`, while `addBodyToSimulation` in `src/utils/hooks/useSimulation.ts` rejected `e >= 1` / `a <= 0`.
+- **Change:**
+  - `server.ts`: Appended `&OUT_UNITS=AU-D` to all 4 Horizons `ELEMENTS` request URLs.
+  - `src/simulation/OrbitalMechanics.ts`: Added `solveHyperbolicKepler` (`M = e*sinh(H) - H` via Newton-Raphson) and hyperbolic branch in `keplerianToCartesian`, plus explicit `NaN` guards for non-finite inputs, `centralMass_solar <= 0`, and elliptical `a <= 0`.
+  - `src/utils/hooks/useSimulation.ts`: Allowed hyperbolic orbits (`e > 1`, `a < 0`) and perihelion-derived negative `a` in `addBodyToSimulation`.
+  - `scripts/e2e/f6_audit_fixes.test.ts`: Added `F6-18` (all 4 Horizons URLs include `OUT_UNITS=AU-D`) and `F6-19` (`1I/'Oumuamua` perihelion & off-perihelion vis-viva energy conservation plus `centralMass <= 0` / elliptical `a <= 0` guards).
+- **Test:** Verified `node --import tsx --test scripts/e2e/f6_audit_fixes.test.ts`, `npm run verify:physics`, `npm run lint`, `npm run build`, and `npm test` (all 39/39 E2E suites, `test-ws-auth.ts`, and `test-orbit-rendering.ts`) all passed.
+
 ### 2026-12-23 — Exclude comets/asteroids from astrobiology & Kardashev scoring and restore verify:physics in CI (Audit P1-6) (Antigravity)
 - **Cause:** (1) `SimulationCoordinator.processSimulationState` passed every worker body (including comets and asteroids) to `AstrobiologyEngine.evaluatePlanet` using the `else` rocky-planet fallback (`0.6 M⊕`, `0.75 R⊕`, `albedo 0.15`), causing comets/asteroids in the habitable zone to appear as habitable planets and evolve Kardashev Tier 3 Dyson Swarms. (2) `npm run verify:physics` failed on `StellarPhysics.ts` due to missing `@citation` tags on `computeRedGiantLuminosity` and `createStellarState` (partially masked by a cross-comment JSDoc regex in `scripts/verify-stellar-physics-hook.js`), and `.github/workflows/ci.yml` never executed `verify:physics`.
 - **Change:**

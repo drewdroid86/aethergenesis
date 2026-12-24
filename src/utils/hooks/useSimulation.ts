@@ -301,16 +301,17 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
 
         const selected = selectedStarRef.current ?? engineRef.current?.heroStars[0];
         const centralMass = selected?.currentMass ?? selected?.mass ?? 1.0;
-        const eccentricity = Math.max(0, elements.eccentricity ?? 0);
-        const safeEcc = Math.min(0.9999, eccentricity);
-        const semiMajorAxis_au = elements.semi_major_axis_au ?? (elements.perihelion_au != null ? (elements.perihelion_au / (1 - safeEcc)) : 1.0);
+        const rawEcc = Math.max(0, elements.eccentricity ?? 0);
+        const eccentricity = Math.abs(rawEcc - 1.0) < 1e-4 ? (elements.semi_major_axis_au != null && elements.semi_major_axis_au < 0 ? 1.0001 : 0.9999) : rawEcc;
+        const semiMajorAxis_au = elements.semi_major_axis_au ?? (elements.perihelion_au != null ? (elements.perihelion_au / (1 - eccentricity)) : 1.0);
         const inclination_deg = elements.inclination_deg ?? 0;
         const longitudeOfAscendingNode_deg = elements.longitude_ascending_node_deg ?? elements.longitudeOfAscendingNode_deg ?? 0;
         const argumentOfPeriapsis_deg = elements.argument_perihelion_deg ?? elements.argumentOfPeriapsis_deg ?? 0;
         const meanAnomaly_deg = elements.mean_anomaly_deg ?? elements.meanAnomaly_deg ?? 0;
 
+        const isValidOrbit = eccentricity > 1 ? semiMajorAxis_au < 0 : semiMajorAxis_au > 0;
         if (![centralMass, eccentricity, semiMajorAxis_au, inclination_deg, longitudeOfAscendingNode_deg, argumentOfPeriapsis_deg, meanAnomaly_deg].every(Number.isFinite)
-            || centralMass <= 0 || semiMajorAxis_au <= 0 || eccentricity >= 1) return;
+            || centralMass <= 0 || !isValidOrbit) return;
 
         const cartesian = keplerianToCartesian({
             semiMajorAxis_au,
