@@ -57,6 +57,7 @@ void main() {
   // behind the camera, ordinary stars).
   vec2 chromaOffset = vec2(0.0);
 
+  bool nearShadow = false;
   if (uLensingStrength > 0.001 && uBlackHoleRadius > 0.001) {
     vec2 delta = uv - uBlackHoleScreenPos;
     // Correct for aspect ratio to make the lens perfectly circular
@@ -65,15 +66,42 @@ void main() {
 
     // Einstein radius — same b_c the remnant meshes were scaled to.
     float rE = uBlackHoleRadius;
-    // Kerr D: the silhouette cuts into the b_c circle on the prograde side.
-    vec2 dirN = dist > 1e-6 ? delta / dist : vec2(1.0, 0.0);
-    float rS = rE * shadowProfileAt(dirN);
-    // Tight shadow lip. Soft, but only a sliver of the radius, so the disk
-    // cannot fill the silhouette.
-    float edge = max(rS * 0.012, 0.0005);
-    horizonMask = smoothstep(rS - edge, rS, dist);
+    nearShadow = dist < rE * 1.15 + 0.002;
+    bool outsideShadow = true;
 
-    if (dist >= rS) {
+    if (nearShadow) {
+      // Kerr D: the silhouette cuts into the b_c circle on the prograde side.
+      vec2 dirN = dist > 1e-6 ? delta / dist : vec2(1.0, 0.0);
+      float rS = rE * shadowProfileAt(dirN);
+      // Tight shadow lip. Soft, but only a sliver of the radius, so the disk
+      // cannot fill the silhouette.
+      float edge = max(rS * 0.012, 0.0005);
+      horizonMask = smoothstep(rS - edge, rS, dist);
+      outsideShadow = dist >= rS;
+
+      if (outsideShadow) {
+        // Knife-edge photon ring, on the (D-shaped) critical curve.
+        float ringHalf = max(rS * 0.04, 0.0011);
+        float dRing = dist - rS;
+        if (dRing < ringHalf) {
+          float t = 1.0 - dRing / ringHalf;
+          float ringIntensity = pow(t, 2.6) * 0.8 * uLensingStrength;
+          vec3 photonColor = mix(vec3(1.0, 0.58, 0.2), vec3(1.0, 0.98, 0.95), pow(t, 1.8));
+          photonRingGlow = photonColor * ringIntensity;
+        }
+        // n = 1 sub-ring: one more half-orbit, so thinner and much dimmer,
+        // separated from the knife edge by a dark sliver. AESTHETIC gain: the
+        // physical ~1/23 flux step would vanish on screen.
+        float subHalf = max(rS * 0.011, 0.0006);
+        float dSub = abs(dist - rS * 1.075);
+        if (dSub < subHalf) {
+          float s1 = 1.0 - dSub / subHalf;
+          photonRingGlow += vec3(1.0, 0.86, 0.66) * (s1 * s1 * 0.22 * uLensingStrength);
+        }
+      }
+    }
+
+    if (outsideShadow) {
       // Mild higher-order 1/r deflection. The disk vertex bend owns the
       // top/bottom wrap; this term bends the starfield and the limb. Samples
       // stay outside the shadow so bright disk pixels are not smeared into a
@@ -97,25 +125,6 @@ void main() {
       float dispGate = smoothstep(rE * 1.04, rE * 1.45, dist);
       lensDispersion *= dispGate;
       chromaOffset *= dispGate;
-
-      // Knife-edge photon ring, on the (D-shaped) critical curve.
-      float ringHalf = max(rS * 0.04, 0.0011);
-      float dRing = dist - rS;
-      if (dRing < ringHalf) {
-        float t = 1.0 - dRing / ringHalf;
-        float ringIntensity = pow(t, 2.6) * 0.8 * uLensingStrength;
-        vec3 photonColor = mix(vec3(1.0, 0.58, 0.2), vec3(1.0, 0.98, 0.95), pow(t, 1.8));
-        photonRingGlow = photonColor * ringIntensity;
-      }
-      // n = 1 sub-ring: one more half-orbit, so thinner and much dimmer,
-      // separated from the knife edge by a dark sliver. AESTHETIC gain: the
-      // physical ~1/23 flux step would vanish on screen.
-      float subHalf = max(rS * 0.011, 0.0006);
-      float dSub = abs(dist - rS * 1.075);
-      if (dSub < subHalf) {
-        float s1 = 1.0 - dSub / subHalf;
-        photonRingGlow += vec3(1.0, 0.86, 0.66) * (s1 * s1 * 0.22 * uLensingStrength);
-      }
     }
   }
 
@@ -131,10 +140,12 @@ void main() {
   // The foreground disk can cross the apparent shadow. The scene depth test
   // already occludes the far disk with the black core; preserve that near image
   // inside the shadow instead of cutting a circular hole through the whole disk.
-  vec3 foreground = texture2D(tDiffuse, vUv).rgb;
-  float foregroundBrightness = max(foreground.r, max(foreground.g, foreground.b));
-  float ringVisibility = 1.0 - smoothstep(0.03, 0.2, foregroundBrightness);
-  color = mix(foreground, color, horizonMask) + photonRingGlow * ringVisibility;
+  if (nearShadow) {
+    vec3 foreground = texture2D(tDiffuse, vUv).rgb;
+    float foregroundBrightness = max(foreground.r, max(foreground.g, foreground.b));
+    float ringVisibility = 1.0 - smoothstep(0.03, 0.2, foregroundBrightness);
+    color = mix(foreground, color, horizonMask) + photonRingGlow * ringVisibility;
+  }
 
   gl_FragColor = vec4(color, 1.0);
 }

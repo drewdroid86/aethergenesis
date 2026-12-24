@@ -488,10 +488,16 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
         setIsPaused(false);
         setIsPlayingCosmic(true);
         worker.postMessage({ type: 'SET_RUNNING', payload: { isRunning: true } });
-        const cameraOffset = blackHole ? new THREE.Vector3(0, 9, 24) : new THREE.Vector3(0, 25, 75);
-        engine.camera.position.copy(star.position).add(cameraOffset);
-        controlsRef.current?.target.copy(star.position);
-        controlsRef.current?.update();
+        const cameraOffset = blackHole
+            ? (star.blackHoleFocusOffset(engine.camera) ?? new THREE.Vector3(0, 9, 24))
+            : new THREE.Vector3(0, 25, 75);
+        if (controlsRef.current) {
+            snapCameraToTarget(engine.camera, controlsRef.current, star.position.clone(), cameraOffset);
+        } else {
+            engine.camera.position.copy(star.position).add(cameraOffset);
+            engine.camera.lookAt(star.position);
+            engine.camera.updateMatrixWorld();
+        }
     }, [selectedStarRef, setSelectedStar, invalidateNBodySnapshot, setIsPlayingCosmic]);
 
     const adjustStarfieldTier = useCallback((newTier: PerformanceTier) => {
@@ -923,9 +929,8 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                         const focus = selectedStarRef.current;
                         const bhFramed = !!focus
                             && focus.phase === PHASES.REMNANT
-                            && focus.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE
-                            && engine.camera.position.distanceToSquared(focus.position) < 18 * 18;
-                        nebulaSystemRef.current.setFocusDim(bhFramed ? 1 : 0);
+                            && focus.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE;
+                        nebulaSystemRef.current.setFocusDim(bhFramed ? engine.pipeline.lensingStrength : 0);
                         nebulaSystemRef.current.update(delta, engine.appTime);
                     }
 

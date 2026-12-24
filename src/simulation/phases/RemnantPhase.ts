@@ -257,10 +257,12 @@ export function blackHoleInFrontOfCamera(viewZ: number, ndcZ: number): boolean {
     return viewZ < 0 && ndcZ >= -1 && ndcZ <= 1;
 }
 
-/** Fraction of viewport width the focused disk (plus its outer rim) should span. */
+/** Fraction of viewport width the focused disk (plus its outer rim) should span on landscape screens. */
 export const BH_FOCUS_WIDTH_FRACTION = 0.5;
-/** Radians above the disk plane. Clear of the plane, still a three-quarter view. */
-export const BH_FOCUS_ELEVATION_RAD = 0.48;
+/** Wider viewport width fraction in portrait so the disk and shadow stay large and legible on phones. */
+export const BH_FOCUS_PORTRAIT_WIDTH_FRACTION = 0.82;
+/** Radians above the disk plane (~10.3°, oblique plateau = 1.0) so both over- and under-arcs clear the core sphere. */
+export const BH_FOCUS_ELEVATION_RAD = 0.18;
 /** Lean of the spin axis so jets are not dead vertical. The focus offset is measured from the disk normal, so this does not stack on the elevation. */
 export const BH_DISK_TILT_X = 0.22;
 
@@ -268,10 +270,18 @@ const _focusNormal = new THREE.Vector3();
 const _focusInPlane = new THREE.Vector3();
 const _focusOffset = new THREE.Vector3();
 
+/** Smoothly interpolates focused disk width fraction between portrait (0.82) and landscape (0.50). */
+export function blackHoleFocusWidthFraction(aspect: number): number {
+    const safeAspect = Number.isFinite(aspect) && aspect > 0.05 ? aspect : 1;
+    const landscapeBlend = THREE.MathUtils.smoothstep(safeAspect, 0.5, 1.15);
+    return THREE.MathUtils.lerp(BH_FOCUS_PORTRAIT_WIDTH_FRACTION, BH_FOCUS_WIDTH_FRACTION, landscapeBlend);
+}
+
 /**
  * World-space camera offset that frames one black hole.
- * `span / frustumWidth` is BH_FOCUS_WIDTH_FRACTION, then clamped so the
- * camera stays outside the shadow and outside the disk body.
+ * `span / frustumWidth` blends between BH_FOCUS_PORTRAIT_WIDTH_FRACTION and
+ * BH_FOCUS_WIDTH_FRACTION, then clamps so the camera stays outside the shadow,
+ * disk body, and vertical frustum edge.
  * The direction sits BH_FOCUS_ELEVATION_RAD above `diskNormal`.
  */
 export function blackHoleFocusOffsetFromDisk(
@@ -288,8 +298,10 @@ export function blackHoleFocusOffsetFromDisk(
     const safeAspect = Number.isFinite(aspect) && aspect > 0.05 ? aspect : 1;
     const fov = (Math.min(140, Math.max(10, fovDeg)) * Math.PI) / 180;
     const tanHalf = Math.tan(fov * 0.5);
-    let distance = span / (2 * BH_FOCUS_WIDTH_FRACTION * tanHalf * safeAspect);
-    const minDistance = Math.max(shadow * 4.5, outer * 1.12);
+    const widthFraction = blackHoleFocusWidthFraction(safeAspect);
+    let distance = span / (2 * widthFraction * tanHalf * safeAspect);
+    const minVerticalDistance = (outer * 0.8) / (0.65 * tanHalf);
+    const minDistance = Math.max(shadow * 4.5, outer * 1.65, minVerticalDistance);
     if (!Number.isFinite(distance) || distance < minDistance) distance = minDistance;
 
     const normal = _focusNormal.copy(diskNormal);
@@ -907,6 +919,7 @@ export class RemnantPhase implements PhaseComponent {
             this.blackHoleGroup.rotation.x = BH_DISK_TILT_X;
             this.blackHoleGroup.rotation.z = 0;
             if (this.bhDiskMesh) {
+                this.bhDiskMesh.updateWorldMatrix(true, false);
                 this._camLocal.copy(cameraPos);
                 this.bhDiskMesh.worldToLocal(this._camLocal);
             }

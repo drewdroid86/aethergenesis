@@ -19,6 +19,34 @@ const _shadowAxisWorld = new THREE.Vector3();
 const _shadowA = new THREE.Vector3();
 const _shadowB = new THREE.Vector3();
 
+export const BH_LENS_MIN_RADIUS_PX = 8;
+export const BH_LENS_FULL_RADIUS_PX = 24;
+export const DEFAULT_VIEWPORT_HEIGHT_PX = 720;
+
+export function blackHoleScreenRadius(
+    massSolar: number,
+    groupScale: number,
+    distance: number,
+    fovDeg: number,
+): number {
+    const safeDist = Math.max(0.05, Number.isFinite(distance) ? distance : 0.05);
+    const fovRad = ((Number.isFinite(fovDeg) ? fovDeg : 75) * Math.PI) / 180;
+    const worldRadius = blackHoleWorldShadowRadius(massSolar, groupScale);
+    const denom = 2 * safeDist * Math.tan(fovRad * 0.5);
+    return denom > 0 ? Math.min(0.85, worldRadius / denom) : 0;
+}
+
+export function blackHoleShadowRadiusPx(screenRadius: number, viewportHeightPx: number): number {
+    if (!Number.isFinite(screenRadius) || screenRadius <= 0) return 0;
+    if (!Number.isFinite(viewportHeightPx) || viewportHeightPx <= 0) return 0;
+    return screenRadius * viewportHeightPx;
+}
+
+export function blackHoleCinematicTarget(shadowRadiusPx: number): number {
+    if (!Number.isFinite(shadowRadiusPx) || shadowRadiusPx <= BH_LENS_MIN_RADIUS_PX) return 0;
+    return THREE.MathUtils.smoothstep(shadowRadiusPx, BH_LENS_MIN_RADIUS_PX, BH_LENS_FULL_RADIUS_PX);
+}
+
 export class Pipeline {
     composer: EffectComposer;
     bloomPass: UnrealBloomPass;
@@ -33,6 +61,7 @@ export class Pipeline {
     private _shadowSpin = 0;
     private _shadowInclination = Math.PI / 2;
     private _viewportAspect: number = 1.0;
+    private _viewportHeight: number = DEFAULT_VIEWPORT_HEIGHT_PX;
     // Resting bloom. updateLensing tightens this while a black hole is in front
     // so the photon ring and disk don't bloom into a soft blob.
     // AESTHETIC: not physics-derived, intentional restrained stellar halo.
@@ -50,6 +79,7 @@ export class Pipeline {
         this._viewportAspect = height > 0
             ? width / height
             : (Number.isFinite(camera.aspect) && camera.aspect > 0 ? camera.aspect : 1.0);
+        this._viewportHeight = height > 1 ? height : DEFAULT_VIEWPORT_HEIGHT_PX;
 
         const renderPass = new RenderPass(scene, camera);
         this.composer.addPass(renderPass);
@@ -88,6 +118,9 @@ export class Pipeline {
         camera.updateMatrixWorld();
         this._screenPos.set(0.5, 0.5);
         let screenRadius = 0.0;
+        const viewportHeight = Number.isFinite(this._viewportHeight) && this._viewportHeight > 0
+            ? this._viewportHeight
+            : (this.bloomPass?.resolution?.y > 0 ? this.bloomPass.resolution.y : DEFAULT_VIEWPORT_HEIGHT_PX);
 
         let inFront = false;
         if (selectedStar && selectedStar.phase === PHASES.REMNANT && selectedStar.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE) {
@@ -106,31 +139,30 @@ export class Pipeline {
                 this._screenPos.y = (this._tempV.y + 1.0) * 0.5;
 
                 const dist = Math.max(0.05, camera.position.distanceTo(selectedStar.position));
-                const fovRad = (camera.fov * Math.PI) / 180;
                 // b_c in the hero group's local space, times that group's expansion
                 // scale, so the post ring tracks the scaled 3D shadow.
                 const groupScale = selectedStar.scale && Number.isFinite(selectedStar.scale.x)
                     ? selectedStar.scale.x
                     : 1;
-                const worldRadius = blackHoleWorldShadowRadius(selectedStar.mass, groupScale);
-                const denom = 2 * dist * Math.tan(fovRad * 0.5);
-                screenRadius = denom > 0 ? Math.min(0.85, worldRadius / denom) : 0;
+                screenRadius = blackHoleScreenRadius(selectedStar.mass, groupScale, dist, camera.fov);
             }
         }
 
+        const shadowRadiusPx = inFront ? blackHoleShadowRadiusPx(screenRadius, viewportHeight) : 0;
+        let focus = 0;
         if (!inFront) {
             // Snap. A lerp would leave a frame of warp after the camera turns away.
             this.lensingStrength = 0;
             screenRadius = 0;
             this._screenPos.set(0.5, 0.5);
-        } else if (screenRadius < 0.05) {
-            // Wide / unfocused: the shadow is a speck. Deflection at this size
-            // only reshuffles film grain. Snap the lens off.
-            this.lensingStrength = 0;
-            screenRadius = 0;
         } else {
-            const targetLensing = THREE.MathUtils.smoothstep(screenRadius, 0.05, 0.10);
+            const targetLensing = blackHoleCinematicTarget(shadowRadiusPx);
             this.lensingStrength = THREE.MathUtils.damp(this.lensingStrength, targetLensing, 8.0, delta);
+            if (targetLensing <= 0 && this.lensingStrength < 0.001) {
+                this.lensingStrength = 0;
+                screenRadius = 0;
+            }
+            focus = screenRadius <= 0 ? 0 : targetLensing;
         }
         
         const shockwaveUniform = this.cinematicPass.uniforms.uShockwave;
@@ -169,7 +201,6 @@ export class Pipeline {
         // Bloom tightens only while the shadow is large enough to read. A wide
         // speck keeps the resting bloom so the field is not regraded, and the
         // warp itself scales with b_c² so it is already negligible at that size.
-        const focus = screenRadius <= 0 ? 0 : THREE.MathUtils.smoothstep(screenRadius, 0.045, 0.11);
         const k = this.lensingStrength * focus;
         // Tight halo on the hottest clumps only. A wide bloom washes the disk plane.
         this.bloomPass.threshold = THREE.MathUtils.lerp(this._bloomThreshold, 1.45, k);
@@ -186,6 +217,7 @@ export class Pipeline {
     setSize(width: number, height: number) {
         if (width > 0 && height > 0) {
             this._viewportAspect = width / height;
+            this._viewportHeight = height;
         }
         this.composer.setSize(width, height);
         this.bloomPass.resolution.set(width, height);
