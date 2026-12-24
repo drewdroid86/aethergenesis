@@ -115,3 +115,104 @@ test('F29-3: NaN recovery velocity scales with sqrt(centralMass_solar)', () => {
     assert.ok(Number.isFinite(speed) && speed < escapeSpeed, `recovered speed (${speed}) must be below escape speed (${escapeSpeed}) around 0.089 M_sun`);
     assert.ok(Math.abs(speed - expectedCircular) / expectedCircular < 0.05, `recovered speed (${speed}) must match circular speed (${expectedCircular})`);
 });
+
+test('F29-4: live mass loss (rescaleVelocities: false) unbinds >50% loss (Hills 1983) and expands slow wind loss adiabatically (Audit P1-10)', () => {
+    posted.length = 0;
+    const mu10 = 4 * Math.PI * Math.PI * 10.0;
+    const planet = {
+        id: 'outer_planet',
+        type: 'planet',
+        mass_solar: 3e-6,
+        radius_km: 6371,
+        position_au: { x: 2.0, y: 0, z: 0 },
+        velocity_au_yr: { x: 0, y: Math.sqrt(mu10 / 2.0), z: 0 },
+    };
+
+    // Sudden >50% supernova mass loss (10 M_sun -> 2 M_sun) without velocity braking must unbind (E > 0)
+    dispatch('INIT', { bodies: [{ ...planet, position_au: { ...planet.position_au }, velocity_au_yr: { ...planet.velocity_au_yr } }], centralMass_solar: 10.0, dt_yr: 0.02, isRunning: false });
+    dispatch('UPDATE_CENTRAL_MASS', { centralMass_solar: 2.0, rescaleVelocities: false });
+    const unboundBuf = lastUpdateBuffer();
+    const rU = Math.hypot(unboundBuf[0], unboundBuf[1], unboundBuf[2]);
+    const vSqU = unboundBuf[3] ** 2 + unboundBuf[4] ** 2 + unboundBuf[5] ** 2;
+    const mu2 = 4 * Math.PI * Math.PI * 2.0;
+    const energyU = 0.5 * vSqU - mu2 / rU;
+    assert.ok(energyU > 0, `Sudden >50% mass loss with rescaleVelocities: false must unbind planet (E > 0), got E=${energyU}`);
+
+    // Moderate mass loss (10 M_sun -> 7 M_sun) without velocity braking stays bound with expanded semi-major axis a > 2.0 AU
+    dispatch('RESET_BODIES', { bodies: [{ ...planet, position_au: { ...planet.position_au }, velocity_au_yr: { ...planet.velocity_au_yr } }], centralMass_solar: 10.0 });
+    dispatch('UPDATE_CENTRAL_MASS', { centralMass_solar: 7.0, rescaleVelocities: false });
+    const expBuf = lastUpdateBuffer();
+    const rE = Math.hypot(expBuf[0], expBuf[1], expBuf[2]);
+    const vSqE = expBuf[3] ** 2 + expBuf[4] ** 2 + expBuf[5] ** 2;
+    const mu7 = 4 * Math.PI * Math.PI * 7.0;
+    const invA = 2.0 / rE - vSqE / mu7;
+    assert.ok(invA > 0, `30% mass loss should remain bound, got invA=${invA}`);
+    const newA = 1.0 / invA;
+    assert.ok(newA > 2.5, `Orbit semi-major axis must expand beyond 2.0 AU under wind mass loss, got a=${newA}`);
+});
+
+test('F29-5: mid-substep blastRadius_au check retires engulfed planets before surviving substeps (Audit P1-10)', () => {
+    posted.length = 0;
+    const mu = 4 * Math.PI * Math.PI * 1.0;
+    // Eccentric comet plunging from 1.5 AU down to perihelion 0.15 AU and back out
+    const a = 0.825;
+    const r0 = 1.5;
+    const v0 = Math.sqrt(mu * (2 / r0 - 1 / a));
+    const plunger = {
+        id: 'blast_target',
+        type: 'comet',
+        mass_solar: 1e-12,
+        radius_km: 5,
+        position_au: { x: r0, y: 0, z: 0 },
+        velocity_au_yr: { x: 0, y: v0, z: 0 },
+    };
+    dispatch('INIT', { bodies: [plunger], centralMass_solar: 1.0, dt_yr: 0.8, isRunning: false, generation: 77 });
+    // Blast radius 0.35 AU > perihelion 0.15 AU, < initial aphelion 1.5 AU;
+    // a single 0.8 yr tick traverses perihelion and returns outside 0.35 AU unless checked mid-substep.
+    dispatch('UPDATE_DESTRUCTION', { generation: 77, blastRadius_au: 0.35, captureRadius_au: 0 });
+    worker.physicsTickInner();
+    const destroyed = posted.filter((m) => m.type === 'SIM_EVENT' && m.event?.type === 'DESTRUCTION');
+    assert.strictEqual(destroyed.length, 1, 'mid-substep blastRadius_au must retire body passing through blast zone');
+    assert.strictEqual(destroyed[0].event.actorId, 'blast_target');
+    assert.strictEqual(lastUpdateBuffer().length, 0, 'retired body must be removed from UPDATE buffer');
+});
+
+test('F29-6: physicsTickInner refreshes recomputeTMin so hyperbolic flyby from 5 AU to 0.05 AU conserves energy (Audit P1-10)', () => {
+    posted.length = 0;
+    const mu = 4 * Math.PI * Math.PI * 1.0;
+    // Hyperbolic flyby starting far out (r = 5 AU) heading inward toward q = 0.05 AU
+    const q = 0.05;
+    const e = 1.5;
+    const absA = q / (e - 1); // 0.10 AU
+    const p = absA * (e * e - 1); // 0.125 AU
+    // Pick incoming true anomaly nu < 0 where r = p / (1 + e*cos(nu)) is 5 AU
+    const targetR = 5.0;
+    const cosNu = (p / targetR - 1) / e;
+    const nu = -Math.acos(cosNu);
+    const vScale = Math.sqrt(mu / p);
+    const comet = {
+        id: 'hyper_flyby',
+        type: 'comet',
+        mass_solar: 1e-12,
+        radius_km: 5,
+        position_au: { x: targetR * Math.cos(nu), y: targetR * Math.sin(nu), z: 0 },
+        velocity_au_yr: { x: vScale * -Math.sin(nu), y: vScale * (e + Math.cos(nu)), z: 0 },
+    };
+    const initialEnergy = 0.5 * (comet.velocity_au_yr.x ** 2 + comet.velocity_au_yr.y ** 2) - mu / targetR;
+
+    dispatch('INIT', { bodies: [comet], centralMass_solar: 1.0, dt_yr: 0.005, isRunning: false });
+    let minR = targetR;
+    for (let t = 0; t < 120; t++) {
+        worker.physicsTickInner();
+        const buf = lastUpdateBuffer();
+        const r = Math.hypot(buf[0], buf[1], buf[2]);
+        if (r < minR) minR = r;
+    }
+    const finalBuf = lastUpdateBuffer();
+    const finalR = Math.hypot(finalBuf[0], finalBuf[1], finalBuf[2]);
+    const finalVSq = finalBuf[3] ** 2 + finalBuf[4] ** 2 + finalBuf[5] ** 2;
+    const finalEnergy = 0.5 * finalVSq - mu / finalR;
+    assert.ok(minR < 0.12, `hyperbolic comet should plunge close to q=0.05 AU periapsis, got minR=${minR}`);
+    const relErr = Math.abs(finalEnergy - initialEnergy) / Math.abs(initialEnergy);
+    assert.ok(relErr < 0.05, `dynamic recomputeTMin must keep hyperbolic flyby energy error <5%, got ${(relErr * 100).toFixed(2)}%`);
+});

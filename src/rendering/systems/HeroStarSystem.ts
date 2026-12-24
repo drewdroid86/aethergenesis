@@ -196,6 +196,32 @@ export class HeroStarSystem extends THREE.Group {
         if (Number.isFinite(baseRadius) && baseRadius > 0) {
             this.baseRadius = baseRadius;
         }
+        const baryonFactor = (DEFAULT_CONSTANTS.baryon || 0.05) / 0.05;
+        this.tHeat = 5778 * Math.pow(this.mass, 0.5) * baryonFactor;
+        this._msLuminosity = computeLuminosity(this.mass);
+        this._presetAnchor = null;
+
+        // Rebuild pre-supernova phases as well so scrubbing backward after forceSupernova
+        // renders the updated mass and baseRadius consistently across every phase.
+        const protoVis = this._protostarPhase?.protostarGroup?.visible ?? false;
+        const msVis = this._mainSequencePhase?.mainSeqGroup?.visible ?? false;
+        const rgVis = this._redGiantPhase?.redGiantGroup?.visible ?? false;
+
+        this._protostarPhase?.dispose();
+        this._protostarPhase = new ProtostarPhase(this.baseRadius);
+        this._protostarPhase.init(this);
+        this._protostarPhase.protostarGroup.visible = protoVis;
+
+        this._mainSequencePhase?.dispose();
+        this._mainSequencePhase = new MainSequencePhase(this.mass, this.baseRadius);
+        this._mainSequencePhase.init(this);
+        this._mainSequencePhase.mainSeqGroup.visible = msVis;
+
+        this._redGiantPhase?.dispose();
+        this._redGiantPhase = new RedGiantPhase(this.baseRadius, this.tHeat);
+        this._redGiantPhase.init(this);
+        this._redGiantPhase.redGiantGroup.visible = rgVis;
+
         this._supernovaPhase?.setMass(this.mass, this.baseRadius);
         this._remnantPhase?.setMass(this.mass);
     }

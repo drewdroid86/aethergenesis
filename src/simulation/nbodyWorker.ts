@@ -311,8 +311,9 @@ self.onmessage = (e) => {
         }
     } else if (type === 'UPDATE_CENTRAL_MASS') {
         const nextMass = payload?.centralMass_solar ?? e.data?.centralMass_solar;
+        const rescaleVelocities = payload?.rescaleVelocities !== false;
         if (typeof nextMass === 'number' && Number.isFinite(nextMass) && nextMass > 0) {
-            if (centralMass_solar > 0 && Number.isFinite(centralMass_solar)) {
+            if (rescaleVelocities && centralMass_solar > 0 && Number.isFinite(centralMass_solar)) {
                 const vScale = Math.sqrt(nextMass / centralMass_solar);
                 for (let i = 0; i < bodies.length; i++) {
                     const b = bodies[i];
@@ -446,11 +447,10 @@ const PLUNGE_PERIAPSIS_AU = 0.00465;
 // tap-spawn radius, MIN_SPAWN_RADIUS_AU in spawnBody.ts).
 const PLUNGE_RESOLUTION_AU = 0.05;
 
-function recomputeTMin(): void {
+function computeCurrentTMin(): number {
     const mu = G_mu * centralMass_solar;
     if (!(mu > 0) || !Number.isFinite(mu)) {
-        tMin_yr = Number.POSITIVE_INFINITY;
-        return;
+        return Number.POSITIVE_INFINITY;
     }
     const rSoft = Math.sqrt(centralSofteningSq);
     let tMin = Number.POSITIVE_INFINITY;
@@ -483,8 +483,8 @@ function recomputeTMin(): void {
                 // it would size the shared substep to the softening length
                 // (~1e-6 yr) and the substep cap would then slow every orbit
                 // in the system by hundreds of times. Resolve the infall at
-                // its current radius instead, bounded like a close-in orbit.
-                rChar = Math.min(r, PLUNGE_RESOLUTION_AU);
+                // its current radius floored at PLUNGE_RESOLUTION_AU.
+                rChar = Math.max(PLUNGE_RESOLUTION_AU, r);
             } else {
                 rChar = Math.min(r, q);
             }
@@ -495,7 +495,11 @@ function recomputeTMin(): void {
         const T = 2.0 * Math.PI * Math.sqrt((rChar * rChar * rChar) / mu);
         if (Number.isFinite(T) && T < tMin) tMin = T;
     }
-    tMin_yr = tMin;
+    return tMin;
+}
+
+function recomputeTMin(): void {
+    tMin_yr = computeCurrentTMin();
 }
 
 /**
@@ -635,6 +639,17 @@ export function physicsTickInner() {
         dtAccumulator = accumulatorCap;
     }
 
+    // FIX-06 + P1-10: refresh tMin_yr with a hysteresis band so steady bound
+    // orbits keep a constant Velocity-Verlet substep (preserving symplecticity
+    // and zero secular drift), while scattered close perihelia and plunging
+    // hyperbolic flybys dynamically tighten subDt as their timescale drops.
+    if (bodies.length > 0) {
+        const liveTMin = computeCurrentTMin();
+        if (!Number.isFinite(tMin_yr) || liveTMin < tMin_yr * 0.75 || liveTMin > tMin_yr * 1.5) {
+            tMin_yr = liveTMin;
+        }
+    }
+
     // FIX-06: adaptive substep — at most 1/20th of the innermost planet period
     // (substep count = ceil(dt_yr / (T_min/20))), never above the Verlet
     // stability cap. The total simulated time per tick is unchanged: the
@@ -650,7 +665,7 @@ export function physicsTickInner() {
     while (dtAccumulator >= subDt && steps < MAX_SUBSTEPS) {
         integrate(subDt);
         simTime_yr += subDt;
-        if (captureRadius_au > 0) retireDestroyedBodies();
+        if (captureRadius_au > 0 || blastRadius_au > 0) retireDestroyedBodies();
         dtAccumulator -= subDt;
         steps++;
         advanced = true;
@@ -661,7 +676,7 @@ export function physicsTickInner() {
     if (steps === 0 && dtAccumulator > 0) {
         integrate(dtAccumulator);
         simTime_yr += dtAccumulator;
-        if (captureRadius_au > 0) retireDestroyedBodies();
+        if (captureRadius_au > 0 || blastRadius_au > 0) retireDestroyedBodies();
         dtAccumulator = 0;
         advanced = true;
     }
