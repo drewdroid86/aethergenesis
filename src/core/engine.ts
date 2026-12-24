@@ -627,16 +627,20 @@ export class Engine {
             this.cometSystem.update(this.getStellarState(), this.dynamicsTimeYears, targetStarPos);
             this.dysonSwarmSystem.update(this.highestKardashevTier, this.appTime, targetStarPos, this.isPaused || isScrubbing ? 0 : delta);
             // Hide the main-sequence asteroid belt (24–42u = 2.0–3.5 AU at 12 u/AU)
-            // when focused on a black hole remnant, where a primordial belt would
-            // not survive core collapse and would clutter black-hole framing.
+            // when focused on a black hole remnant or pre-/mid-explosion non-planetary
+            // phase (Nebula, Protostar, Supernova) where no settled belt exists.
             const focusedBlackHole = !!targetStar
                 && targetStar.phase === PHASES.REMNANT
                 && targetStar.mass >= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE;
+            const focusedPlanetaryPhase = !targetStar
+                || (targetStar.phase !== PHASES.NEBULA
+                    && targetStar.phase !== PHASES.PROTOSTAR
+                    && targetStar.phase !== PHASES.SUPERNOVA);
             const beltLowDetail = !!targetStarPos
                 && this.camera.position.distanceToSquared(targetStarPos) > STELLAR_CONSTANTS.TRANSITIONS.FADE_THRESHOLD;
             this.asteroidBeltSystem.setLowDetail(beltLowDetail);
-            this.asteroidBeltSystem.setVisible(!focusedBlackHole);
-            this.asteroidBeltSystem.update(this.appTime, targetStarPos, targetStarMass, targetStarTemp);
+            this.asteroidBeltSystem.setVisible(!focusedBlackHole && focusedPlanetaryPhase);
+            this.asteroidBeltSystem.update(this.dynamicsTimeYears, targetStarPos, targetStarMass, targetStarTemp);
         } catch (error) {
             if (typeof (window as any).emitErrorOverlay === 'function') {
                 (window as any).emitErrorOverlay(error);

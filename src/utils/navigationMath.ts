@@ -4,6 +4,7 @@ import type { HeroStarSystem } from '../rendering/systems/HeroStarSystem';
 import { computeSpectralClass } from '../simulation/StellarPhysics';
 
 // Astronomical Conversion Constants
+export const WORLD_UNITS_PER_AU = 12.0; // Shared Three.js scene scale (1 AU = 12 world units)
 export const AU_TO_KM = 149597870.7; // 1 AU in km
 export const LY_TO_AU = 63241.077;    // 1 Light-Year in AU
 export const PC_TO_LY = 3.26156;      // 1 Parsec in Light-Years
@@ -15,11 +16,11 @@ const _toTarget = new THREE.Vector3();
 const _projected = new THREE.Vector3();
 
 /**
- * Converts internal simulation distance units to human-readable astronomical units
- * dynamically scaling from km -> AU -> ly -> kpc.
+ * Converts internal simulation world-space distance units (12 u/AU) to human-readable
+ * astronomical units, dynamically scaling from km -> AU -> ly -> kpc.
  */
 export function formatAdaptiveDistance(distanceUnits: number): FormattedDistance {
-    const d = Math.max(0, distanceUnits);
+    const d = Math.max(0, distanceUnits) / WORLD_UNITS_PER_AU;
 
     if (d < 0.01) {
         // Less than 0.01 AU (~1.5 million km) -> Format in kilometers
@@ -67,25 +68,27 @@ export function calculateScaleRuler(
     // We want a ruler width between 70px and 150px
     const targetPixelWidth = Math.max(80, Math.min(140, viewportWidthPx * 0.1));
     const targetWorldSpan = (targetPixelWidth / viewportWidthPx) * frustumWidth;
+    const targetAuSpan = targetWorldSpan / WORLD_UNITS_PER_AU;
 
-    // Nice round scale numbers in AU or km/ly
+    // Nice round scale numbers in AU
     const candidateSpans = [
         0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 5000.0
     ];
 
-    let chosenSpan = candidateSpans[0];
-    let minDiff = Math.abs(candidateSpans[0] - targetWorldSpan);
+    let chosenSpanAu = candidateSpans[0];
+    let minDiff = Math.abs(candidateSpans[0] - targetAuSpan);
 
     for (const span of candidateSpans) {
-        const diff = Math.abs(span - targetWorldSpan);
+        const diff = Math.abs(span - targetAuSpan);
         if (diff < minDiff) {
             minDiff = diff;
-            chosenSpan = span;
+            chosenSpanAu = span;
         }
     }
 
-    const actualPixelWidth = Math.round((chosenSpan / frustumWidth) * viewportWidthPx);
-    const distanceInfo = formatAdaptiveDistance(chosenSpan);
+    const chosenWorldSpan = chosenSpanAu * WORLD_UNITS_PER_AU;
+    const actualPixelWidth = Math.round((chosenWorldSpan / frustumWidth) * viewportWidthPx);
+    const distanceInfo = formatAdaptiveDistance(chosenWorldSpan);
 
     return {
         formatted: distanceInfo.formatted,

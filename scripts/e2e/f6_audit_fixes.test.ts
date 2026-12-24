@@ -405,7 +405,7 @@ test('F6-19: Cygnus focus frames the disk off the horizon and the disk plane', (
   assert.ok(selectionSrc.includes('new THREE.Vector3(0, 0, 40)'), 'non-black-hole focus keeps the zero-length fallback');
 
   const engineSrc = fs.readFileSync('src/core/engine.ts', 'utf8');
-  assert.ok(engineSrc.includes('this.asteroidBeltSystem.setVisible(!focusedBlackHole)'), 'the belt is hidden only while a black hole is focused');
+  assert.ok(engineSrc.includes('this.asteroidBeltSystem.setVisible(!focusedBlackHole && focusedPlanetaryPhase)'), 'the belt is hidden while a black hole or non-planetary phase is focused');
   const remnantSrc = fs.readFileSync('src/simulation/phases/RemnantPhase.ts', 'utf8');
   assert.ok(remnantSrc.includes('sin(shear * 17.0)'), 'filament harmonics are integers');
   assert.ok(remnantSrc.includes('smoothstep(0.04, 0.45, vCurl)'), 'under-image fades with the curl weight');

@@ -151,6 +151,8 @@ void main() {
 }
 `;
 
+export const COMET_WORLD_UNITS_PER_AU = 12.0;
+
 const COMETS_DATA = [
 { a: 8.0,  e: 0.967, i: 162.2, p: 75.3  },
 { a: 2.2,  e: 0.847, i: 11.8,  p: 5.5   },
@@ -338,8 +340,12 @@ export class CometSystem {
             const y = z * Math.sin(data.incRad);
             z   = z * Math.cos(data.incRad);
 
+            const wx = x * COMET_WORLD_UNITS_PER_AU;
+            const wy = y * COMET_WORLD_UNITS_PER_AU;
+            const wz = z * COMET_WORLD_UNITS_PER_AU;
+
             this._posV.set(x, y, z);
-            this._matrix.makeTranslation(x, y, z); // Reuse matrix for all 3 meshes
+            this._matrix.makeTranslation(wx, wy, wz); // Reuse matrix for all 3 meshes
             this.comaMesh.setMatrixAt(i, this._matrix);
             this.ionTailMesh.setMatrixAt(i, this._matrix);
             this.dustTailMesh.setMatrixAt(i, this._matrix);
@@ -354,7 +360,7 @@ export class CometSystem {
                 vzOrb * Math.sin(data.incRad),
                 vzOrb * Math.cos(data.incRad),
             ).normalize();
-            this.prevPositions[i].set(x, y, z);
+            this.prevPositions[i].set(wx, wy, wz);
 
             // Stellar Roche limit for a low-density volatile body:
             // d ~ 2.44 R_star (rho_star/rho_comet)^(1/3) ≈ 0.015 AU for the
@@ -373,10 +379,10 @@ export class CometSystem {
                 for (let k = 0; k < 6; k++) {
                     const fragIdx = i * 6 + k;
                     if (isTidallyDisrupted) {
-                        const longitudinalSpread = (k - 2.5) * 0.04 * (1.0 + tidalShear * 2.5);
-                        const fx = x + this._vel.x * longitudinalSpread;
-                        const fy = y + this._vel.y * longitudinalSpread;
-                        const fz = z + this._vel.z * longitudinalSpread;
+                        const longitudinalSpread = (k - 2.5) * 0.04 * COMET_WORLD_UNITS_PER_AU * (1.0 + tidalShear * 2.5);
+                        const fx = wx + this._vel.x * longitudinalSpread;
+                        const fy = wy + this._vel.y * longitudinalSpread;
+                        const fz = wz + this._vel.z * longitudinalSpread;
 
                         this._matrix.makeTranslation(fx, fy, fz);
                         this.tidalDebrisMesh.setMatrixAt(fragIdx, this._matrix);
@@ -396,7 +402,7 @@ export class CometSystem {
 
             if (dist < 3.0) {
                 comaActives[i] = 1.0;
-                comaScales[i]  = Math.max(0.5, (3.0 - dist) * 0.8);
+                comaScales[i]  = Math.max(0.8, (3.0 - dist) * 1.6);
                 ionActives[i]  = 1.0;
                 dustActives[i] = 1.0;
 
@@ -406,8 +412,8 @@ export class CometSystem {
                     ionDirs[i * 3]     = this._ionDir.x;
                     ionDirs[i * 3 + 1] = this._ionDir.y;
                     ionDirs[i * 3 + 2] = this._ionDir.z;
-                    ionWidths[i]  = 0.05;
-                    ionLengths[i] = (2.5 - dist) * 0.8;
+                    ionWidths[i]  = 0.14;
+                    ionLengths[i] = (2.5 - dist) * 2.4;
                     ionColors[i * 3 + 0] = 0.2;
                     ionColors[i * 3 + 1] = 0.5;
                     ionColors[i * 3 + 2] = 1.0;
@@ -417,8 +423,8 @@ export class CometSystem {
                     dustDirs[i * 3]     = this._dustDir.x;
                     dustDirs[i * 3 + 1] = this._dustDir.y;
                     dustDirs[i * 3 + 2] = this._dustDir.z;
-                    dustWidths[i]  = 0.08;
-                    dustLengths[i] = (2.5 - dist) * 0.5;
+                    dustWidths[i]  = 0.24;
+                    dustLengths[i] = (2.5 - dist) * 1.5;
                     dustColors[i * 3 + 0] = 1.0;
                     dustColors[i * 3 + 1] = 0.9;
                     dustColors[i * 3 + 2] = 0.6;

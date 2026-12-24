@@ -858,7 +858,8 @@ test('F17 (F2): asteroid belt uses 12 u/AU (24-42u), 3000 capacity with tier .co
 
     const engineSrc = source('src/core/engine.ts');
     assert.ok(engineSrc.includes('new AsteroidBeltSystem(this.scene, ASTEROID_BELT_CAPACITY, initialTier)'));
-    assert.ok(engineSrc.includes('this.asteroidBeltSystem.setVisible(!focusedBlackHole)'));
+    assert.ok(engineSrc.includes('this.asteroidBeltSystem.setVisible(!focusedBlackHole && focusedPlanetaryPhase)'));
+    assert.ok(engineSrc.includes('this.asteroidBeltSystem.update(this.dynamicsTimeYears,'));
     assert.ok(engineSrc.includes('this.asteroidBeltSystem.setPerformanceTier(tier)'));
 });
 
