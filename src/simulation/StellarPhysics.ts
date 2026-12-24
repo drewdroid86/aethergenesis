@@ -404,6 +404,14 @@ function computeCurrentMass(
 /**
  * Compute Red Giant luminosity from a continuous Hayashi cooling track anchored at ZAMS.
  * Prevents the discontinuous 10x luminosity / B-class temperature spike on RG entry.
+ *
+ * @citation Hayashi, C. (1961) "Stellar evolution in early phases of gravitational contraction",
+ *           PASJ 13, 450
+ * @citation Kippenhahn, R., Weigert, A. & Weiss, A. (2012) "Stellar Structure and Evolution", Springer
+ * @param initialMass_solar — Birth mass in solar masses
+ * @param radius_solar — Current red giant radius in solar radii
+ * @param rgProgress — Normalized progress across the red giant branch [0, 1]
+ * @returns Luminosity in solar luminosities
  */
 export function computeRedGiantLuminosity(
   initialMass_solar: number,
@@ -478,6 +486,7 @@ function computePhaseLuminosity(
  *   mass → tau_ms → phase → currentMass → luminosity → radius →
  *   temperature → spectralClass → magnitude → hrPosition → remnant fields
  *
+ * @citation Carroll & Ostlie (2017) "An Introduction to Modern Astrophysics", 2nd ed.
  * @param id — Unique star identifier
  * @param initialMass_solar — Birth mass in solar masses
  * @param metallicity_Z — Metal mass fraction (Sun ≈ 0.02)

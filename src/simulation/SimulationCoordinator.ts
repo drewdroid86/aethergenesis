@@ -182,6 +182,19 @@ export class SimulationCoordinator {
                     tail_vector: bodyType === 'comet' && r > 1e-9 ? { x: x/r, y: y/r, z: z/r } : null
                 });
 
+                // Audit P1-6: comets and asteroids are small bodies, not planets — keep
+                // them in orbital telemetry (coma/tail) but never score them as 0.6 M⊕
+                // rocky worlds in AstrobiologyEngine or let them trigger Dyson Swarms.
+                const isSmallBody =
+                    physicalType === 'comet' ||
+                    physicalType === 'asteroid' ||
+                    bodyType === 'comet' ||
+                    bodyType === 'asteroid' ||
+                    (!physicalType && bodyTypeVal !== 0);
+                if (isSmallBody) {
+                    continue;
+                }
+
                 let mass = MASS_EARTH;
                 let radius = RADIUS_EARTH;
                 let albedo: number;

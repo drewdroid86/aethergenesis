@@ -34,8 +34,8 @@ if (!fs.existsSync(targetFile)) {
 
 const content = fs.readFileSync(targetFile, 'utf8');
 
-// Parse exported compute/physics functions
-const functionRegex = /\/\*\*([\s\S]*?)\*\/\s*export\s+function\s+([A-Za-z0-9_]+)/g;
+// Parse exported compute/physics functions (match only the single JSDoc immediately preceding export function)
+const functionRegex = /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*export\s+function\s+([A-Za-z0-9_]+)/g;
 let match;
 let missingCitations = [];
 let totalFunctionsChecked = 0;
