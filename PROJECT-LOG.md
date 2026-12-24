@@ -23,6 +23,14 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-23 — Make low-mass planetary nebula shell & ejecta visuals reachable during 1.2 <= t < 1.5 (Audit P1-5) (Antigravity)
+- **Cause:** `StellarPhysics.computePhase` transitions low-mass stars (`<= 8 M☉`) straight from `red_giant` to `remnant` at `t = 1.2`, bypassing `PHASES.SUPERNOVA`. As a result, `SupernovaPhase.ts`'s low-mass OIII/H-alpha planetary nebula branch was unreachable dead code, `HeroStarSystem.isPlanetaryNebula` was never populated, `SupernovaPhase.setOpacity` overwrote the `0.5 * fade` low-mass opacity envelope, and hiding `supernovaGroup` left `snRing`/`ejectaMesh` visible on the parent group.
+- **Change:**
+  - `src/simulation/phases/SupernovaPhase.ts`: Tracked `_shellOpacityScale` (`1.0` for `> 8 M☉`; `0.5` with smooth tail dissipation over `normT ∈ [0.75, 1.0]` for `<= 8 M☉`) and multiplied it in `setOpacity()` while zeroing `coreFlashMesh` opacity for low-mass planetary nebulae.
+  - `src/rendering/systems/HeroStarSystem.ts`: Added `isPlanetaryNebula`, activated `supernovaPhase.update()` alongside `remnantPhase` for `mass <= 8 M☉` during `1.2 <= t < 1.5`, expanded the frustum bound radius for planetary nebulae, and called `supernovaPhase.hide()` once faded out (`t >= 1.5`).
+  - `scripts/e2e/f27_planetary_nebula_hud_label.test.ts`: Added `F27-8` verifying a `1.0 M☉` `HeroStarSystem` activates `isPlanetaryNebula`, shows OIII/H-alpha `snRing` + `ejectaMesh` at `<= 0.5` opacity with zero core flash at `t = 1.30`, and hides them at `t = 1.55`.
+- **Test:** Verified `f27`, `f17`, `f6`, `npm run verify:physics`, `npm run lint`, `npm run build`, and `npm test` (all 39/39 E2E suites, `test-ws-auth.ts`, and `test-orbit-rendering.ts`) all passed.
+
 ### 2026-12-23 — Fix n-body live mass-loss physics, dynamic substep hysteresis, mid-substep blast check, syncMass, and f16 flake (Audit P1-10) (Antigravity)
 - **Cause:** (1) `UPDATE_CENTRAL_MASS` in `src/simulation/nbodyWorker.ts` unconditionally braked planet velocities by `sqrt(M_new / M_old)` during live wind/supernova mass loss instead of expanding orbits adiabatically or unbinding on `>50%` loss (Hills 1983). (2) `recomputeTMin` never ran during `physicsTickInner`, leaving `subDt` stale during hyperbolic flybys/scattering, and plunging-impact `rChar` used `Math.min(r, PLUNGE_RESOLUTION_AU)` instead of flooring at `PLUNGE_RESOLUTION_AU`. (3) Mid-substep retirement in `physicsTickInner` checked only `captureRadius_au > 0`, omitting `blastRadius_au > 0`. (4) `HeroStarSystem.syncMass` only updated Supernova/Remnant phases, leaving Protostar/MainSequence/RedGiant stale if scrubbed backward after `forceSupernova()`. (5) `scripts/e2e/f16_stellar_time.test.ts` test 2 left `_activePhase` uninitialized on remnant test stars, randomly firing an extra `RED_GIANT`-exit `onRecycle` callback.
 - **Change:**
