@@ -26,7 +26,6 @@ export class ProtostarPhase implements PhaseComponent {
 
     private _jetMat1?: THREE.ShaderMaterial;
     private _jetMat2?: THREE.ShaderMaterial;
-    private _jetGeo?: THREE.CylinderGeometry;
 
     private initialized = false;
 
@@ -58,13 +57,13 @@ export class ProtostarPhase implements PhaseComponent {
                 uHbar: { value: 1.0 },
                 uLowDetail: { value: 0.0 }
             },
-            transparent: true, blending: THREE.AdditiveBlending
+            transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
         });
         this.protostarMat.name = 'ProtostarPhaseMaterial';
         this.protostarMat.customProgramCacheKey = () => 'protostar_phase_material_v3';
         this.protostarMesh = new THREE.Mesh(GEOMETRIES.protostar, this.protostarMat);
 
-        const diskMat = new THREE.MeshBasicMaterial({ color: 0xff6600, transparent: true, opacity: 0, blending: THREE.AdditiveBlending });
+        const diskMat = new THREE.MeshBasicMaterial({ color: 0xff6600, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
         diskMat.name = 'ProtostarPhaseDiskMaterial';
         this.protostarDisk = new THREE.Mesh(
             GEOMETRIES.protostarDisk,
@@ -94,7 +93,6 @@ export class ProtostarPhase implements PhaseComponent {
                 void main() {
                     float dist = abs(vUv.x - 0.5) * 2.0;
                     float taper = 1.0 - vUv.y;
-                    float flow = fract(vUv.y * 4.0 - uTime * 1.5);
                     float knots = sin(vUv.y * 12.0 - uTime * 3.0) * 0.5 + 0.5;
                     float alpha = (1.0 - dist * dist) * taper * (0.6 + knots * 0.4) * uOpacity;
                     vec3 color = mix(vec3(0.2, 0.8, 1.0), vec3(0.8, 0.95, 1.0), 1.0 - vUv.y);
@@ -122,7 +120,6 @@ export class ProtostarPhase implements PhaseComponent {
         
         this._jetMat1 = jetMat;
         this._jetMat2 = jetMat2;
-        this._jetGeo = jetGeo;
 
         this.parent.add(this.protostarGroup);
         

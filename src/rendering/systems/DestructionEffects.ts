@@ -43,6 +43,8 @@ export class DestructionEffects {
                 }`,
             transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
         });
+        material.name = 'PlanetDestructionDebrisMaterial';
+        material.customProgramCacheKey = () => 'planet_destruction_debris_material';
         this.points = new THREE.Points(geometry, material);
         this.points.name = 'PlanetDestructionDebris';
         this.points.frustumCulled = false;

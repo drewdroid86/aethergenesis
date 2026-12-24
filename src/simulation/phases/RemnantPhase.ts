@@ -685,7 +685,7 @@ export class RemnantPhase implements PhaseComponent {
                 uniform float uOpacity;
 
                 void main() {
-                    float yNorm = clamp(abs(vPosition.y) / 10.0, 0.0, 1.0);
+                    float yNorm = clamp(abs(vPosition.y) / 3.0, 0.0, 1.0);
                     float coneWidth = 1.0 - abs(vUv.x - 0.5) * 2.0;
                     coneWidth = pow(clamp(coneWidth, 0.0, 1.0), 1.5);
                     

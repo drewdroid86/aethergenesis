@@ -54,7 +54,7 @@ graph TD
 - ☀️ **Granulation & Sunspots** — Star surfaces feature domain-warped 5-octave FBM noise with high-frequency granulation detail, and cell-darkened sunspots (`starSurface.frag.glsl`).
 - 🌀 **Volumetric Gas Nebula** — Raymarched 3D gas cloud with emission lines, collapse dynamics, and unit-sphere scaling.
 - 🕳️ **Gargantua-Style Kerr Black Hole** — Fake-Kerr accretion disk with spin-dependent BPT ISCO inner edge, Novikov–Thorne radial profile, Cunningham relativistic Doppler beaming/redshift, Bardeen D-shaped shadow with $n = 1$ photon sub-ring, screen-space gravitational lensing (`cinematic.frag.glsl`), and `film` (default) / `physics` presets.
-- ⏱️ **Unified Two-Clock Architecture** — Explicit separation between the stellar evolution clock (`2e8 yr/s` cosmic, `1 s/s` realtime) and the tick-rate-independent orbital/comet dynamics clock (`2.0 yr/s` cosmic, `1×` realtime) with dual HUD labels.
+- ⏱️ **Unified Two-Clock Architecture** — Explicit separation between the stellar evolution clock (`2e8 yr/s` cosmic, `1 s/s` realtime) and the tick-rate-independent orbital/comet dynamics clock (`0.04 yr/s` orbital default, `2.0 yr/s` cosmic, `1×` realtime) with dual HUD labels.
 - 🔒 **Session-Isolated WebSocket & MCP Control** — Server-assigned per-browser UUID sessions prevent cross-visitor state fan-out; MCP `sim-state` tracks per-session phase histories and exposes `list_sessions` and explicit `session_id` targeting.
 - ⚡ **Volumetric Pulsar Beams** — High-energy relativistic jets with 3D noise turbulence, cyan core glow, electric blue outer rims, and periodic time-dependent intensity modulation.
 - 💫 **Dynamic Planet Orbit Lines** — Concentric glowing cyan trajectory line loops (`LineLoop`) rendering Keplerian planetary orbits in real time.
@@ -173,7 +173,7 @@ it does not connect them to Render automatically. See [deployment details](docs/
 
 | Key | Action |
 |-----|--------|
-| `T` | Toggle timescale (Cosmic ↔ Realtime) |
+| `T` | Cycle timescale (Orbital → Cosmic → Realtime) |
 | `C` | Open/close Physics Constants panel |
 | `R` | Reset camera position and orientation |
 | `F` | Focus camera on selected hero star |

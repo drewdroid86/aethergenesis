@@ -116,3 +116,25 @@ test('F18: background blast uses stable preset ids and keeps distant worlds inta
     assert.equal(system.isBodyDestroyed('preset_body_0'), true, 'destruction persists into remnant phase and re-key filtering');
     system.dispose();
 });
+
+test('F18: shader & material hygiene (Debris cache key, Protostar depthWrite, Pulsar beam fade, lifeGlow guard, dead math.ts removed)', async () => {
+    const { existsSync, readFileSync } = await import('node:fs');
+    const parent = new THREE.Group();
+    const effect = new DestructionEffects(parent);
+    const mat = effect.points.material as THREE.ShaderMaterial;
+    assert.equal(mat.name, 'PlanetDestructionDebrisMaterial');
+    assert.equal(typeof mat.customProgramCacheKey, 'function');
+    assert.ok(mat.customProgramCacheKey().length > 0);
+    effect.dispose();
+
+    const remnantSrc = readFileSync('src/simulation/phases/RemnantPhase.ts', 'utf8');
+    assert.match(remnantSrc, /abs\(vPosition\.y\)\s*\/\s*3\.0/, 'pulsar beam tip fade must normalize against height 3.0');
+
+    const protostarSrc = readFileSync('src/simulation/phases/ProtostarPhase.ts', 'utf8');
+    assert.match(protostarSrc, /blending:\s*THREE\.AdditiveBlending,\s*depthWrite:\s*false/, 'additive ProtostarPhase material must set depthWrite: false');
+
+    const lifeGlowSrc = readFileSync('src/shaders/lifeGlow.vert.glsl', 'utf8');
+    assert.match(lifeGlowSrc, /mvPosition\.z\s*>=\s*-0\.1/, 'lifeGlow.vert.glsl must cull vertices behind the camera');
+
+    assert.equal(existsSync('src/utils/math.ts'), false, 'unused dead file src/utils/math.ts must stay removed');
+});

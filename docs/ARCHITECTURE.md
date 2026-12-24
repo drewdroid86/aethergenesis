@@ -54,7 +54,6 @@ queries therefore require an open browser running the application.
 | [`scripts/`](../scripts/) | Regression suites, verification tools, shader checks, and benchmarks |
 | [`.github/workflows/`](../.github/workflows/) | CI, Pages deployment, benchmarks, shader checks, and review automation |
 | [`.agents/plugins/aethergenesis/`](../.agents/plugins/aethergenesis/) | Domain skills, rules, and plugin manifest |
-| [`patches/`](../patches/) | Historical patch archives; not build inputs |
 
 ## Where to make changes
 
