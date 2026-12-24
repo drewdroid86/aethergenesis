@@ -314,11 +314,11 @@ export const REAL_PHASE_FRACTIONS = {
  * Determine evolutionary phase from mass, age, and main sequence lifetime.
  *
  * Phase boundaries are defined by physical timescales relative to τ_MS:
- *   age < 0.1% τ_MS  → nebula (molecular cloud collapse)
- *   age < 1% τ_MS    → protostar (Kelvin-Helmholtz contraction)
- *   age < τ_MS        → main_sequence (core hydrogen burning)
+ *   age < 0.0001% τ_MS → nebula (molecular cloud collapse)
+ *   age < 0.1% τ_MS    → protostar (Kelvin-Helmholtz contraction)
+ *   age < τ_MS         → main_sequence (core hydrogen burning)
+ *   age < 1.2 τ_MS     → red_giant (shell hydrogen / core helium burning)
  *   age < 1.5 τ_MS AND M > 8 → supernova (core collapse)
- *   age < 1.2 τ_MS    → red_giant (shell hydrogen / core helium burning)
  *   else               → remnant (WD / NS / BH)
  *
  * @citation Kippenhahn, R., Weigert, A. & Weiss, A. (2012) "Stellar Structure and Evolution", Springer
