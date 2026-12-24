@@ -23,6 +23,15 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-23 — Exclude comets/asteroids from astrobiology & Kardashev scoring and restore verify:physics in CI (Audit P1-6) (Antigravity)
+- **Cause:** (1) `SimulationCoordinator.processSimulationState` passed every worker body (including comets and asteroids) to `AstrobiologyEngine.evaluatePlanet` using the `else` rocky-planet fallback (`0.6 M⊕`, `0.75 R⊕`, `albedo 0.15`), causing comets/asteroids in the habitable zone to appear as habitable planets and evolve Kardashev Tier 3 Dyson Swarms. (2) `npm run verify:physics` failed on `StellarPhysics.ts` due to missing `@citation` tags on `computeRedGiantLuminosity` and `createStellarState` (partially masked by a cross-comment JSDoc regex in `scripts/verify-stellar-physics-hook.js`), and `.github/workflows/ci.yml` never executed `verify:physics`.
+- **Change:**
+  - `src/simulation/SimulationCoordinator.ts`: Skipped `AstrobiologyEngine` evaluation and `highestKardashevTier` accumulation for small bodies (`comet`, `asteroid`, or pre-roster `bodyTypeVal !== 0`) while keeping them in `orbital` telemetry (`coma_active` / `tail_vector`).
+  - `src/simulation/StellarPhysics.ts` & `scripts/verify-stellar-physics-hook.js`: Added literature `@citation` tags to `computeRedGiantLuminosity` and `createStellarState`, and tightened the JSDoc regex to inspect only the single JSDoc block immediately preceding each `export function`.
+  - `.github/workflows/ci.yml`: Added `npm run verify:physics` to the `CI / build (pull_request)` job.
+  - `scripts/e2e/f24_planet_astro_slots.test.ts`: Added `F24-3` verifying comets/asteroids remain in orbital telemetry while being excluded from `astrobiologyStates` and `highestKardashevTier` across both rostered and pre-roster fallback paths.
+- **Test:** Verified `node --import tsx --test scripts/e2e/f24_planet_astro_slots.test.ts`, `npm run verify:physics`, `npm run lint`, `npm run build`, and `npm test` (all 39/39 E2E suites, `test-ws-auth.ts`, and `test-orbit-rendering.ts`) all passed.
+
 ### 2026-12-23 — Preserve evolved/massive catalog preset phases, literature T/L/R, metallicity_Z, and presetName (Audit P0-4) (Antigravity)
 - **Cause:** `HeroStarSystem.applyPreset` derived `t = (age_gyr * 1000) / (10000 * mass^-2.5)` when `preset.phase` was omitted and overwrote literature `temperature_K`, `luminosity_solar`, and `radius_solar` with `StellarPhysics` analytical power-law values. As a result, `Betelgeuse` (`M2Iab`, `16.5 M☉`, `8.5 Myr`) loaded as a `31,055 K / 9.4 R☉` Main Sequence O-star, while `Eta Carinae` (`LBV`, `100 M☉`, `3 Myr`) and `Rigel` (`B8Ia`, `21 M☉`, `8 Myr`) overshot `t >= 1.5` and loaded immediately as `0 K` Black Holes. `preset.metallicity_Z` and `preset.name` were discarded, and `Engine.getStellarState` mutated `state.phase` without syncing live `T/L/R/mass/spectralClass/remnantType` or `metallicity_Z`.
 - **Change:**
