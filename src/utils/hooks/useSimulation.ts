@@ -982,6 +982,7 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
                     }
                 } catch (err: any) {
                     console.error('[AetherGenesis] Tick callback error:', err);
+                    engine.stop();
                     setFatalError((prev) => prev || (err.message || 'Unknown render error'));
                 }
             };
@@ -1084,7 +1085,10 @@ export function useSimulation(containerRef: React.RefObject<HTMLDivElement | nul
     const wrappedOnGlobalScrubStart = useCallback((e: React.PointerEvent) => {
         if (engineRef.current) engineRef.current.isGlobalScrubbing = true;
         onGlobalScrubStart(e);
-    }, [onGlobalScrubStart]);
+        if (engineRef.current) {
+            engineRef.current.cosmicAge = cosmicAgeRef.current;
+        }
+    }, [onGlobalScrubStart, cosmicAgeRef]);
 
     const wrappedOnGlobalScrubMove = useCallback((e: React.PointerEvent) => {
         onGlobalScrubMove(e);

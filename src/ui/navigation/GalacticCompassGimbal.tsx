@@ -8,6 +8,9 @@ interface GalacticCompassGimbalProps {
     pitchDeg: number;
 }
 
+const _gimbalRotMatrix = new THREE.Matrix4();
+const _gimbalAxisVec = new THREE.Vector3();
+
 export const GalacticCompassGimbal: React.FC<GalacticCompassGimbalProps> = ({
     camera,
     headingDeg,
@@ -31,15 +34,14 @@ export const GalacticCompassGimbal: React.FC<GalacticCompassGimbalProps> = ({
         ctx.clearRect(0, 0, width, height);
 
         // Get Camera Rotation Matrix to project 3D basis axes (X: Red/East, Y: Green/Up, Z: Blue/Core)
-        const rotMatrix = new THREE.Matrix4();
-        rotMatrix.extractRotation(camera.matrixWorldInverse);
+        _gimbalRotMatrix.extractRotation(camera.matrixWorldInverse);
 
         const projectAxis = (x: number, y: number, z: number) => {
-            const v = new THREE.Vector3(x, y, z).applyMatrix4(rotMatrix);
+            _gimbalAxisVec.set(x, y, z).applyMatrix4(_gimbalRotMatrix);
             return {
-                x: cx + v.x * radius,
-                y: cy - v.y * radius,
-                z: v.z
+                x: cx + _gimbalAxisVec.x * radius,
+                y: cy - _gimbalAxisVec.y * radius,
+                z: _gimbalAxisVec.z
             };
         };
 
@@ -55,12 +57,12 @@ export const GalacticCompassGimbal: React.FC<GalacticCompassGimbalProps> = ({
         ctx.lineWidth = 1;
         ctx.stroke();
 
-        // Draw Axes with depth sorting (Z-buffer)
+        // Draw Axes with depth sorting (back-to-front painter's order)
         const axes = [
             { name: 'X', end: axisX, color: '#f87171', label: 'E' }, // Galactic East
             { name: 'Y', end: axisY, color: '#4ade80', label: 'UP' }, // Ecliptic Normal
             { name: 'Z', end: axisZ, color: '#60a5fa', label: 'CORE' }, // Galactic Core
-        ];
+        ].sort((a, b) => a.end.z - b.end.z);
 
         // Draw Axis Lines
         axes.forEach(axis => {

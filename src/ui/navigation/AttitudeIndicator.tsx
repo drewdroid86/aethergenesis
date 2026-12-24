@@ -25,10 +25,10 @@ Plane Altitude: ${telemetry.altitudeFormatted}
 Target: ${telemetry.targetName} (${telemetry.distanceToTargetFormatted})
 Optical Scale: ${telemetry.scaleRulerFormatted} (FOV ${telemetry.fovDeg}°)`;
 
-        navigator.clipboard.writeText(text).then(() => {
+        navigator.clipboard?.writeText(text).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
-        });
+        }).catch(() => {});
     };
 
     return (

@@ -50,13 +50,13 @@ export const AstrobiologyPanel: React.FC<AstrobiologyPanelProps> = ({
 ${planet.civilizationTier > 0 ? `- Civilization: Type ${planet.civilizationTier}` : ''}`;
         }).join('\n\n');
 
-        const header = `Astrobiology Report: System ${selectedStar.physicsId.substring(0, 8)}\n\n`;
+        const header = `Astrobiology Report: System ${selectedStar.displayName || selectedStar.physicsId.substring(0, 8)}\n\n`;
 
-        navigator.clipboard.writeText(header + report).then(() => {
+        navigator.clipboard?.writeText(header + report).then(() => {
             setCopied(true);
             announce('Astrobiology report copied to clipboard');
             setTimeout(() => setCopied(false), 2000);
-        });
+        }).catch(() => {});
     };
 
     return (

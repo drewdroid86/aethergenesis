@@ -88,9 +88,6 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
         scaleRulerWidthPx: 90
     });
 
-    const raycasterRef = useRef(new THREE.Raycaster());
-    const centerVecRef = useRef(new THREE.Vector2(0, 0));
-
     // High-frequency telemetry update loop (throttled to ~30fps for zero GC overhead)
     useEffect(() => {
         if (!camera || !visible) return;
@@ -122,7 +119,7 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
             }
 
             if (nearest) {
-                const name = nearest.physicsId ? `Star ${nearest.physicsId.substring(0, 6)}` : 'Host Star';
+                const name = nearest.displayName || (nearest.physicsId ? `Star ${nearest.physicsId.substring(0, 6)}` : 'Host Star');
                 const distanceFormatted = formatAdaptiveDistance(minDist).formatted;
                 setNearestStarInfo(prev =>
                     prev.name === name && prev.distance === distanceFormatted
@@ -137,7 +134,7 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
                 const wp = calculateTargetWaypoint(
                     camera,
                     selectedStar.position,
-                    selectedStar.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : 'Host Star',
+                    selectedStar.displayName || (selectedStar.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : 'Host Star'),
                     'Host Star'
                 );
                 setWaypoint(prev =>
@@ -201,7 +198,6 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
 
             // 5. Calculate Boresight Center Rangefinder Target
             if (showBoresight && starLimit > 0) {
-                raycasterRef.current.setFromCamera(centerVecRef.current, camera);
                 let closestStar: HeroStarSystem | null = null;
                 let closestAngle = 0.08;
 
@@ -221,7 +217,7 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
 
                 if (closestStar) {
                     const dist = camera.position.distanceTo(closestStar.position);
-                    const name = closestStar.physicsId ? `Star ${closestStar.physicsId.substring(0, 6)}` : 'Star';
+                    const name = closestStar.displayName || (closestStar.physicsId ? `Star ${closestStar.physicsId.substring(0, 6)}` : 'Star');
                     const id = closestStar.physicsId || 'star';
                     const spectralClass = computeSpectralClass(closestStar.currentTemp || 5778);
                     const distanceFormatted = formatAdaptiveDistance(dist).formatted;
@@ -276,7 +272,7 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
         <div className="absolute top-20 left-8 right-8 flex justify-between items-start z-20 pointer-events-none gap-4 max-[480px]:static max-[480px]:order-2 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2 max-[480px]:px-4">
             <div className="flex flex-col gap-2">
                 <SpatialBreadcrumbs 
-                    starName={selectedStar?.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : undefined}
+                    starName={selectedStar ? (selectedStar.displayName || (selectedStar.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : undefined)) : undefined}
                     onResetUniverse={onResetCamera ?? onAlignCamera}
                     onFocusStar={onAlignCamera}
                 />
@@ -522,7 +518,7 @@ export const TacticalFlightDeck: React.FC<TacticalFlightDeckProps> = ({
             if (selectedStar) {
                 const d = camPos.distanceTo(selectedStar.position);
                 setInternalDistanceUnits(d);
-                const sName = selectedStar.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : 'Host Star';
+                const sName = selectedStar.displayName || (selectedStar.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : 'Host Star');
                 setInternalTargetName(sName);
                 const wp = calculateTargetWaypoint(
                     camera,
