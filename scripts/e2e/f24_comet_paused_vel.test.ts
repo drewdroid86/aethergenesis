@@ -105,3 +105,34 @@ test('F24-2: Tidally disrupted sungrazer debris train stays spread along orbital
 
   cometSystem.dispose();
 });
+
+test('F24-3: CometSystem and navigationMath share the 12 world-units-per-AU scene scale (Audit P1-7)', async () => {
+  const { COMET_WORLD_UNITS_PER_AU } = await import('../../src/rendering/systems/CometSystem');
+  const { formatAdaptiveDistance, WORLD_UNITS_PER_AU } = await import('../../src/utils/navigationMath');
+
+  assert.strictEqual(COMET_WORLD_UNITS_PER_AU, 12.0);
+  assert.strictEqual(WORLD_UNITS_PER_AU, 12.0);
+
+  // 12 scene units = 1.00 AU
+  const oneAu = formatAdaptiveDistance(12.0);
+  assert.strictEqual(oneAu.unit, 'AU');
+  assert.strictEqual(oneAu.formatted, '1.00 AU');
+
+  // Comet 0 (a = 8.0, e = 0.967) at perihelion (t = 0) has q = 8.0 * (1 - 0.967) = 0.264 AU -> 3.168 world units
+  const scene = new THREE.Scene();
+  const cometSystem = new CometSystem(scene);
+  const sun = createStellarState('hero_star', 1.0, 0.02, 4.6e9);
+  cometSystem.update(sun, 0.0);
+
+  const comaMesh = (cometSystem as any).comaMesh as THREE.InstancedMesh;
+  const m = new THREE.Matrix4();
+  comaMesh.getMatrixAt(0, m);
+  const pos = new THREE.Vector3().setFromMatrixPosition(m);
+  const expectedWorldQ = 8.0 * (1 - 0.967) * 12.0;
+  assert.ok(
+    Math.abs(pos.length() - expectedWorldQ) < 0.05,
+    `Comet 0 perihelion world radius must be ~${expectedWorldQ.toFixed(3)}u (12 u/AU), got ${pos.length().toFixed(3)}u`,
+  );
+
+  cometSystem.dispose();
+});

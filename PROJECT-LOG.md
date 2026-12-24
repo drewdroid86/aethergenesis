@@ -23,6 +23,15 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-23 — Align CometSystem & navigationMath to 12 u/AU and drive AsteroidBeltSystem from dynamicsTimeYears (Audit P1-7) (Antigravity)
+- **Cause:** (1) `CometSystem` placed comets directly at AU coordinates (`1 u/AU`) instead of the shared `12 u/AU` scene scale used by `PlanetarySystem`, `AsteroidBeltSystem`, and `MainSequencePhase`'s habitable zone annulus — placing comet perihelia inside the stellar photosphere. (2) `navigationMath.ts` (`formatAdaptiveDistance` and `calculateScaleRuler`) treated raw Three.js scene units as AU (reporting `12.0 AU` at Earth's 1 AU orbit). (3) `Engine.update` drove `AsteroidBeltSystem` with wall-clock `this.appTime` (ignoring pause/timescale) and left the belt visible during non-planetary `NEBULA`, `PROTOSTAR`, and `SUPERNOVA` phases.
+- **Change:**
+  - `src/rendering/systems/CometSystem.ts`: Exported `COMET_WORLD_UNITS_PER_AU = 12.0` and scaled rendered comet translations, tidal debris fragment spread, coma scales, and tail dimensions to `12 u/AU` while keeping orbital mechanics, Roche limit, coma activation (`< 3 AU`), and tail onset (`< 2.5 AU`) in AU.
+  - `src/utils/navigationMath.ts`: Exported `WORLD_UNITS_PER_AU = 12.0` and converted Three.js scene units to AU in `formatAdaptiveDistance` and `calculateScaleRuler`.
+  - `src/core/engine.ts`: Drove `asteroidBeltSystem.update` from `this.dynamicsTimeYears` and hid the belt during `NEBULA`, `PROTOSTAR`, `SUPERNOVA`, and Black Hole remnants.
+  - `scripts/e2e/f24_comet_paused_vel.test.ts`, `f17_stellar_appearance.test.ts`, `f6_audit_fixes.test.ts`: Added `F24-3` verifying `12 u/AU` scale alignment on `CometSystem` and `navigationMath`, and updated belt visibility/clock assertions.
+- **Test:** Verified `npm run verify:physics`, `npm run lint`, `npm run build`, and `npm test` (all 39/39 E2E suites, `test-ws-auth.ts`, and `test-orbit-rendering.ts`) all passed.
+
 ### 2026-12-23 — Make low-mass planetary nebula shell & ejecta visuals reachable during 1.2 <= t < 1.5 (Audit P1-5) (Antigravity)
 - **Cause:** `StellarPhysics.computePhase` transitions low-mass stars (`<= 8 M☉`) straight from `red_giant` to `remnant` at `t = 1.2`, bypassing `PHASES.SUPERNOVA`. As a result, `SupernovaPhase.ts`'s low-mass OIII/H-alpha planetary nebula branch was unreachable dead code, `HeroStarSystem.isPlanetaryNebula` was never populated, `SupernovaPhase.setOpacity` overwrote the `0.5 * fade` low-mass opacity envelope, and hiding `supernovaGroup` left `snRing`/`ejectaMesh` visible on the parent group.
 - **Change:**
