@@ -28,6 +28,7 @@ export class SupernovaPhase implements PhaseComponent {
     private seed: number;
     public isFlashing: boolean = false;
     private flashOpacity = 0;
+    private _shellOpacityScale = 1.0;
 
     private initialized = false;
 
@@ -196,6 +197,7 @@ export class SupernovaPhase implements PhaseComponent {
         
         if (this.mass > STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_SUPERNOVA) {
             if (normT < STELLAR_CONSTANTS.VISUALS.SUPERNOVA_FLASH_DURATION) this.isFlashing = true;
+            this._shellOpacityScale = 1.0;
 
             this.snRing.visible = true;
             this.snRing.scale.setScalar((1.0 + normT * STELLAR_CONSTANTS.VISUALS.SUPERNOVA_RING_SCALE_HIGH_MASS) * (physics.strongForce || 1.0));
@@ -211,24 +213,34 @@ export class SupernovaPhase implements PhaseComponent {
 
             this.coreFlashMesh.scale.setScalar(this.baseRadius * (0.18 + 1.2 * this.flashOpacity));
         } else {
+            // Smooth planetary-nebula dissipation envelope as normT approaches 1 (t -> 1.5)
+            const tailT = Math.max(0, Math.min(1, (normT - 0.75) / 0.25));
+            const tailFade = 1.0 - tailT * tailT * (3.0 - 2.0 * tailT);
+            this._shellOpacityScale = 0.5 * tailFade;
+            const pnOpacity = this._shellOpacityScale * fade;
+
             this.snRing.visible = true;
             this.snRing.scale.setScalar((1.0 + normT * STELLAR_CONSTANTS.VISUALS.SUPERNOVA_RING_SCALE_LOW_MASS) * (physics.strongForce || 1.0));
             const shellMat = this.snRing.material as THREE.ShaderMaterial;
-            shellMat.uniforms.uOpacity.value = 0.5 * fade;
+            shellMat.uniforms.uOpacity.value = pnOpacity;
             shellMat.uniforms.uExp.value = normT;
             shellMat.uniforms.uColor.value.copy(LOW_MASS_SHELL_OIII_COLOR);
             
             this.ejectaMesh.visible = true;
             this.ejectaMat.uniforms.uExp.value = normT * STELLAR_CONSTANTS.VISUALS.SUPERNOVA_EJECTA_EXP_SPEED * (physics.strongForce || 1.0);
             this.ejectaMat.uniforms.uColor.value.copy(LOW_MASS_EJECTA_HALPHA_COLOR);
-            if (this.ejectaMat.uniforms.uOpacity) this.ejectaMat.uniforms.uOpacity.value = 0.5 * fade;
+            if (this.ejectaMat.uniforms.uOpacity) this.ejectaMat.uniforms.uOpacity.value = pnOpacity;
 
             this.coreFlashMesh.scale.setScalar(this.baseRadius * (1.0 - normT * 0.8));
         }
     }
 
-    setOpacity(opacity: number): void {
-        (this.coreFlashMesh.material as THREE.MeshBasicMaterial).opacity = opacity * this.flashOpacity;
+    setOpacity(rawOpacity: number): void {
+        const opacity = rawOpacity * this._shellOpacityScale;
+        const coreOpacity = this.mass > STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_SUPERNOVA
+            ? rawOpacity * this.flashOpacity
+            : 0;
+        (this.coreFlashMesh.material as THREE.MeshBasicMaterial).opacity = coreOpacity;
         if (this.snRing?.material) {
             const shellMat = this.snRing.material as THREE.ShaderMaterial;
             if (shellMat.uniforms?.uOpacity) {

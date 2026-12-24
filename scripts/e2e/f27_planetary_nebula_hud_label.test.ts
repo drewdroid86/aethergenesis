@@ -299,3 +299,53 @@ test('F27-7: POST /api/analyze accepts White Dwarf, Planetary Nebula, Black Hole
     await stopChild(child);
   }
 });
+
+test('F27-8: Low-mass HeroStarSystem (<= 8 M_sun) activates planetary nebula visuals during 1.2 <= t < 1.5 and hides them at t >= 1.5 (Audit P1-5)', async () => {
+  const [{ createServer }, THREE] = await Promise.all([import('vite'), import('three')]);
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+  try {
+    const [{ HeroStarSystem }, { DEFAULT_CONSTANTS }, { PHASES }, { LOW_MASS_SHELL_OIII_COLOR, LOW_MASS_EJECTA_HALPHA_COLOR }] = await Promise.all([
+      vite.ssrLoadModule('/src/rendering/systems/HeroStarSystem.ts'),
+      vite.ssrLoadModule('/src/types/physics.ts'),
+      vite.ssrLoadModule('/src/core/constants.ts'),
+      vite.ssrLoadModule('/src/simulation/phases/SupernovaPhase.ts'),
+    ]);
+
+    const physics = { ...DEFAULT_CONSTANTS, G: 1 };
+    const camPos = new THREE.Vector3(0, 0, 20);
+    const star = new HeroStarSystem(5, physics);
+    star.applyPreset({ name: 'Sol', mass_solar: 1.0, luminosity_solar: 1.0, temperature_K: 5778, age_gyr: 4.6 }, undefined, 5, physics);
+
+    // 1. In Main Sequence: not a planetary nebula
+    star.update(0, 1.0, camPos, physics, 0.46, 5);
+    assert.strictEqual(star.isPlanetaryNebula, false);
+
+    // 2. Scrub into early low-mass remnant window (t = 1.30): planetary nebula shell & ejecta must render
+    star.update(0, 1.1, camPos, physics, 1.30, 5);
+    assert.strictEqual(star.phase, PHASES.REMNANT);
+    assert.strictEqual(star.isPlanetaryNebula, true, '1 M_sun star at t=1.30 must set isPlanetaryNebula = true');
+    assert.strictEqual(formatHudPhaseLabel(star), 'Planetary Nebula');
+
+    const sn = (star as any)._supernovaPhase;
+    const shellMat = sn.snRing.material as any;
+    assert.strictEqual(sn.snRing.visible, true, 'planetary nebula shell mesh must be visible at t=1.30');
+    assert.strictEqual(sn.ejectaMesh.visible, true, 'planetary nebula ejecta must be visible at t=1.30');
+    assert.ok(shellMat.uniforms.uOpacity.value > 0 && shellMat.uniforms.uOpacity.value <= 0.5001, `shell uOpacity must stay in (0, 0.5], got ${shellMat.uniforms.uOpacity.value}`);
+    assert.ok(sn.ejectaMat.uniforms.uOpacity.value > 0 && sn.ejectaMat.uniforms.uOpacity.value <= 0.5001, `ejecta uOpacity must stay in (0, 0.5], got ${sn.ejectaMat.uniforms.uOpacity.value}`);
+    assert.ok(Math.abs(shellMat.uniforms.uColor.value.r - LOW_MASS_SHELL_OIII_COLOR.r) < 1e-5, 'shell must carry OIII tint');
+    assert.ok(Math.abs(sn.ejectaMat.uniforms.uColor.value.r - LOW_MASS_EJECTA_HALPHA_COLOR.r) < 1e-5, 'ejecta must carry H-alpha tint');
+    assert.strictEqual(sn.coreFlashMesh.material.opacity, 0, 'low-mass planetary nebula must not show a supernova core flash');
+
+    // 3. Scrub past REMNANT_START (t = 1.55): planetary nebula fades out into bare White Dwarf
+    star.update(0, 1.2, camPos, physics, 1.55, 5);
+    assert.strictEqual(star.phase, PHASES.REMNANT);
+    assert.strictEqual(star.isPlanetaryNebula, false, '1 M_sun star at t=1.55 must clear isPlanetaryNebula');
+    assert.strictEqual(formatHudPhaseLabel(star), 'White Dwarf');
+    assert.strictEqual(sn.snRing.visible, false, 'planetary nebula shell must hide once t >= 1.5');
+    assert.strictEqual(sn.ejectaMesh.visible, false, 'planetary nebula ejecta must hide once t >= 1.5');
+
+    star.dispose();
+  } finally {
+    await vite.close();
+  }
+});

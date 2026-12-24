@@ -120,6 +120,8 @@ export class HeroStarSystem extends THREE.Group {
     currentRadius: number = 1;
     phase: number = 0;
     isSupernovaFlashing: boolean = false;
+    /** True while a low-mass star (<= 8 M☉) is shedding its planetary nebula shell (1.2 <= t < 1.5). */
+    isPlanetaryNebula: boolean = false;
     private _wasSupernovaFlashing: boolean = false;
     /** True when this star's phase would normally emit a PointLight */
     wantsLight: boolean = false;
@@ -989,11 +991,19 @@ export class HeroStarSystem extends THREE.Group {
             }
         }
 
+        const inPlanetaryNebulaWindow =
+            this.phase === PHASES.REMNANT &&
+            this.mass <= STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_SUPERNOVA &&
+            this.t >= STELLAR_CONSTANTS.PHASE_BOUNDARIES.SUPERNOVA_START &&
+            this.t < STELLAR_CONSTANTS.PHASE_BOUNDARIES.REMNANT_START;
+        this.isPlanetaryNebula = inPlanetaryNebulaWindow;
+
         // BOLT: Frustum culling early return with bounding radius padding for expanded phases
         let boundRadius = this.baseRadius * 4.0;
         if (this.phase === PHASES.RED_GIANT) {
             boundRadius = Math.max(boundRadius, this.currentRadius * STELLAR_CONSTANTS.VISUALS.WORLD_UNITS_PER_R_SUN * 1.35);
         } else if (this.phase === PHASES.SUPERNOVA) boundRadius = this.baseRadius * 60.0;
+        else if (inPlanetaryNebulaWindow) boundRadius = Math.max(boundRadius, this.baseRadius * 20.0);
         else if (this.phase === PHASES.NEBULA) boundRadius = 15.0;
         _frustumSphere.center.copy(this.position);
         _frustumSphere.radius = boundRadius * expL;
@@ -1055,6 +1065,12 @@ export class HeroStarSystem extends THREE.Group {
             // Sub-BH remnants (< 15 Msun): targetNs drives remnant sphere opacity (reused for both WD <= 8 and NS > 8)
             if (this.mass < STELLAR_CONSTANTS.PHYSICS.MASS_THRESHOLD_BLACK_HOLE) {
                 targetNs = 1;
+            }
+            // Audit P1-5: low-mass remnants (<= 8 Msun) shed an expanding OIII/H-alpha
+            // planetary nebula shell during 1.2 <= t < 1.5 around the hot White Dwarf core.
+            if (inPlanetaryNebulaWindow) {
+                targetSuper = 1;
+                this.supernovaPhase.update(delta, appTime, cameraPos, physics, this.t, lowDetail, globalFade);
             }
         }
         
@@ -1135,11 +1151,11 @@ export class HeroStarSystem extends THREE.Group {
             }
         }
 
-        // 4. Supernova Transition
+        // 4. Supernova / Planetary Nebula Shell Transition
         this._opS = stepOp(this._opS, targetSuper, speed);
         if (this._opS > STELLAR_CONSTANTS.TRANSITIONS.VISIBILITY_THRESHOLD) {
             const finalOpS = this._opS * globalFade;
-            if (this._lastOpS !== finalOpS) {
+            if (inPlanetaryNebulaWindow || this._lastOpS !== finalOpS) {
                 this.supernovaPhase.setOpacity(finalOpS);
                 this._lastOpS = finalOpS;
             }
@@ -1152,8 +1168,8 @@ export class HeroStarSystem extends THREE.Group {
                 this.supernovaPhase.setOpacity(0);
                 this._lastOpS = 0;
             }
-            if (this._lastVisS) {
-                this.supernovaPhase.supernovaGroup.visible = false;
+            if (this._lastVisS || this._supernovaPhase.snRing?.visible || this._supernovaPhase.ejectaMesh?.visible) {
+                this.supernovaPhase.hide();
                 this._lastVisS = false;
             }
         }
