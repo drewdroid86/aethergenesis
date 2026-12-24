@@ -77,7 +77,7 @@ export const SpatialLabelsLayer: React.FC<SpatialLabelsLayerProps> = ({
                 if (distance < 15 || s === selectedStar) lod = 'near';
                 else if (distance < 150) lod = 'medium';
 
-                const name = s.physicsId ? `Star ${s.physicsId.substring(0, 6)}` : `Host Star ${i + 1}`;
+                const name = s.displayName || (s.physicsId ? `Star ${s.physicsId.substring(0, 6)}` : `Host Star ${i + 1}`);
                 const spectral = computeSpectralClass(s.currentTemp || 5778);
 
                 projected.push({
@@ -92,8 +92,6 @@ export const SpatialLabelsLayer: React.FC<SpatialLabelsLayerProps> = ({
                     lod,
                     isSelected: s === selectedStar
                 });
-
-                if (projected.length >= maxLabels * 3) break;
             }
 
             // Sort: Selected star always wins, then sort by closest distance

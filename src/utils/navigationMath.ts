@@ -224,7 +224,7 @@ export function calculateRadarContacts(
         }
 
         const spectral = computeSpectralClass(star.currentTemp || 5778);
-        const name = star.physicsId ? `Star ${star.physicsId.substring(0, 6)}` : `Host Star ${i + 1}`;
+        const name = star.displayName || (star.physicsId ? `Star ${star.physicsId.substring(0, 6)}` : `Host Star ${i + 1}`);
 
         contacts.push({
             id: star.physicsId || `star_${i}`,
@@ -279,7 +279,7 @@ export function calculateAttitudeTelemetry(
     if (selectedStar) {
         const d = camera.position.distanceTo(selectedStar.position);
         distanceToTargetFormatted = formatAdaptiveDistance(d).formatted;
-        targetName = selectedStar.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : 'Host Star';
+        targetName = selectedStar.displayName || (selectedStar.physicsId ? `Star ${selectedStar.physicsId.substring(0, 6)}` : 'Host Star');
     }
 
     // 5. Scale Ruler

@@ -32,7 +32,7 @@ export const TargetLockHUD: React.FC<TargetLockHUDProps> = ({
     onClearTarget
 }) => {
     const formattedDistance = formatAdaptiveDistance(distanceUnits).formatted;
-    const name = star.physicsId ? `Star ${star.physicsId.substring(0, 8)}` : 'Host Star';
+    const name = star.displayName || (star.physicsId ? `Star ${star.physicsId.substring(0, 8)}` : 'Host Star');
     const phaseName = formatHudPhaseLabel(star, PHASE_TITLES, 'Star');
 
     return (

@@ -55,7 +55,7 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = ({
             {/* Header */}
             <div className="flex items-center justify-between w-full mb-1.5 px-1">
                 <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-widest text-[#7EB8FF]">
-                    <Compass size={11} className="text-[#C084FC] animate-spin-slow" />
+                    <Compass size={11} className="text-[#C084FC] motion-safe:animate-[spin_8s_linear_infinite]" />
                     <span>Tactical Radar</span>
                 </div>
                 <button

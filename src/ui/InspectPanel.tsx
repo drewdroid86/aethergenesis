@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { Scan, Zap, Pause, Play, X, Copy, Check, Loader2, RefreshCw } from 'lucide-react';
 import { formatHudPhaseLabel } from './phaseLabel';
 import { HeroStarSystem } from '../rendering/systems/HeroStarSystem';
+import { STELLAR_CONSTANTS } from '../core/constants';
 import { PhysicsConstants } from '../types/physics';
 import type { HabitabilityState } from '../simulation/AstrobiologyEngine';
 
@@ -135,11 +136,11 @@ Civilization: ${geminiData.civilization}`;
             }
         }
 
-        navigator.clipboard.writeText(text).then(() => {
+        navigator.clipboard?.writeText(text).then(() => {
             setCopied(true);
             announce('Telemetry copied to clipboard');
             setTimeout(() => setCopied(false), 2000);
-        });
+        }).catch(() => {});
     };
 
     const handlePointerDown = (e: React.PointerEvent) => {
@@ -273,6 +274,10 @@ Civilization: ${geminiData.civilization}`;
         };
     }, []);
 
+    const initialLifecyclePct = Math.round(
+        Math.min(100, Math.max(0, (selectedStar.t / STELLAR_CONSTANTS.PHASE_BOUNDARIES.LIFECYCLE_MAX) * 100))
+    );
+
     return (
         <motion.div
             initial={{ opacity: 0, x: 20, filter: 'blur(10px)' }}
@@ -392,7 +397,7 @@ Civilization: ${geminiData.civilization}`;
                         aria-label="Stellar lifecycle timeline" 
                         aria-valuemin={0} 
                         aria-valuemax={100}
-                        aria-valuenow={Math.round(Math.min(100, Math.max(0, (selectedStar.t / 1.6) * 100)))}
+                        aria-valuenow={initialLifecyclePct}
                         className="w-full h-2 bg-white/10 rounded-full overflow-hidden cursor-ew-resize touch-none relative group focus-visible:ring-2 focus-visible:ring-[#C084FC] outline-none"
                         onPointerDown={handlePointerDown}
                         onPointerMove={handlePointerMove}

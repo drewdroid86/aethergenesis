@@ -91,11 +91,11 @@ export const Hud: React.FC<HudProps> = ({
 
     const copyUniverseId = () => {
         audioEngine.playUiClick();
-        navigator.clipboard.writeText(currentSeed).then(() => {
+        navigator.clipboard?.writeText(currentSeed).then(() => {
             setIdCopied(true);
             announce('Universe ID copied to clipboard');
             setTimeout(() => setIdCopied(false), 2000);
-        });
+        }).catch(() => {});
     };
 
     return (
@@ -456,10 +456,10 @@ export const CosmicAgeCard: React.FC<CosmicAgeCardProps> = ({
         audioEngine.playUiClick();
         const url = new URL(window.location.href);
         url.searchParams.set('seed', currentSeed);
-        navigator.clipboard.writeText(url.toString()).then(() => {
+        navigator.clipboard?.writeText(url.toString()).then(() => {
             setShareCopied(true);
             setTimeout(() => setShareCopied(false), 2000);
-        });
+        }).catch(() => {});
     };
 
     const handlePointerDown = (e: React.PointerEvent) => {

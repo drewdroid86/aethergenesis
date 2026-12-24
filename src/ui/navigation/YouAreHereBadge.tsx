@@ -30,10 +30,10 @@ export const YouAreHereBadge: React.FC<YouAreHereBadgeProps> = ({
         const z = uiRefs?.hudZ?.current?.innerText || '0.0000';
         const coords = `Cartesian: X=${x}, Y=${y}, Z=${z} | ${sectorName} | Near ${nearestStarName}`;
 
-        navigator.clipboard.writeText(coords).then(() => {
+        navigator.clipboard?.writeText(coords).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
-        });
+        }).catch(() => {});
     };
 
     return (
