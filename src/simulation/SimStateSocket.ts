@@ -310,6 +310,8 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
                 }
 
                 if (data.type === 'state') {
+                    // Security: Only publisher sockets (never control clients) may publish session state
+                    if (isControlClient(ws)) return;
                     // Security: Validate state structure and limits before broadcasting to prevent DoS via massive payloads
                     if (data.data && typeof data.data === 'object') {
                         const stellar = data.data.stellar;
@@ -331,7 +333,9 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
                         if (isValidStellar && orbitalCount <= 500 && astrobiologyCount <= 500) {
                             // Forward simulation state only to control clients, tagged with sessionId
                             const sessionId = sessionIdBySocket.get(ws);
-                            broadcastSimState(data.data, ws, sessionId);
+                            if (typeof sessionId === 'string') {
+                                broadcastSimState(data.data, ws, sessionId);
+                            }
                         }
                     }
                 } else if (data.type === 'event' || data.event) {
@@ -351,9 +355,9 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
                     const target_id = data.target_id || data.data?.target_id;
                     const parameters = data.parameters || data.data?.parameters;
 
-                    // Security: Type validation for event parameters
+                    // Security: Type validation for event parameters (reject arrays and non-objects)
                     if (target_id !== undefined && typeof target_id !== 'string') return;
-                    if (parameters !== undefined && (typeof parameters !== 'object' || parameters === null)) return;
+                    if (parameters !== undefined && (typeof parameters !== 'object' || parameters === null || Array.isArray(parameters))) return;
 
                     // Dispatch incoming event to handlers
                     const simEvent: SimEvent = {

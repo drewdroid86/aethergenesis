@@ -23,6 +23,16 @@ This log is updated after every AI session. Each AI signs off with their entry. 
 
 ## RECENT LOGS
 
+### 2026-12-23 — Harden catalog estimator, SIMBAD route, SimStateSocket roles, and MCP servers (Audit P2 Backend/MCP) (Antigravity)
+- **Cause:** (1) `server/shared/stellarCatalog.mjs` named the star preset `"Kepler-22b"` (the planet), flagged `0.97–2.1 M☉` stars as `chandrasekhar_relevant: true`, and `estimateParams` returned a Sun clone for SIMBAD white dwarfs (`DA2`, `DB`), inflated `O9Ia` to `204 M☉ / 744 R☉`, and rounded `M5VII` `radius_solar` to `0`. (2) `server.ts` ignored `SIMBAD_BASE_URL`, allowed `limit=0`, and skipped caching filter-based SIMBAD queries. (3) `SimStateSocket.ts` allowed control sockets to send `type: 'state'` and accepted array `parameters` on `event`. (4) MCP servers omitted `isError: true` on error responses, could throw on undefined `request.params.arguments`, and `sim-state.mjs` tracked `phaseHistory` only per session (not per `stellar.id`), logging bogus negative durations on star switches and ignoring `star_id`.
+- **Change:**
+  - `server/shared/stellarCatalog.mjs`: Renamed `"Kepler-22b"` → `"Kepler-22"`, aligned `chandrasekhar_relevant` to massive progenitors (`> 8 M☉`), added Sion white-dwarf spectral parsing (`DA`/`DB`/`DC`/`DO`/`DQ`/`DZ`/`DX`), bounded hot-massive supergiant scaling (`<= 100 M☉`, `<= 1000 R☉`), and kept white dwarf `radius_solar >= 0.005` with 4-decimal precision.
+  - `server.ts`: Honored `process.env.SIMBAD_BASE_URL`, required `limit >= 1`, cached filtered SIMBAD queries, and aligned `chandrasekhar_relevant: params.mass_solar > 8.0`.
+  - `src/simulation/SimStateSocket.ts`: Rejected `type: 'state'` from control sockets and rejected `Array.isArray(parameters)` on `event`.
+  - `server/mcp/sim-state.mjs`, `stellar-catalog.mjs`, `nasa-horizons.mjs`: Defaulted `args = request.params.arguments ?? {}`, set `isError: true` on error responses, isolated `phaseHistory` by `stellar.id` with `star_id` filtering in `get_phase_history`, and fixed `chandrasekhar_relevant > 8.0`.
+  - `scripts/test-mcp-servers.ts`: Added assertions for `isError: true`, per-star `phaseHistory` isolation & `star_id` filter, `"Kepler-22"`, `Sun.chandrasekhar_relevant === false`, and `estimateParams('DA2' | 'O9Ia' | 'M5VII')`.
+- **Test:** Verified `npm run test:mcp`, `npm run verify:physics`, `npm run lint`, `npm run build`, and `npm test` (all 39/39 E2E suites, `test-ws-auth.ts`, and `test-orbit-rendering.ts`) all passed.
+
 ### 2026-12-23 — Align CometSystem & navigationMath to 12 u/AU and drive AsteroidBeltSystem from dynamicsTimeYears (Audit P1-7) (Antigravity)
 - **Cause:** (1) `CometSystem` placed comets directly at AU coordinates (`1 u/AU`) instead of the shared `12 u/AU` scene scale used by `PlanetarySystem`, `AsteroidBeltSystem`, and `MainSequencePhase`'s habitable zone annulus — placing comet perihelia inside the stellar photosphere. (2) `navigationMath.ts` (`formatAdaptiveDistance` and `calculateScaleRuler`) treated raw Three.js scene units as AU (reporting `12.0 AU` at Earth's 1 AU orbit). (3) `Engine.update` drove `AsteroidBeltSystem` with wall-clock `this.appTime` (ignoring pause/timescale) and left the belt visible during non-planetary `NEBULA`, `PROTOSTAR`, and `SUPERNOVA` phases.
 - **Change:**

@@ -268,7 +268,8 @@ function encodeHorizonsCommand(cmd) {
 
 // Handle tool calls
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const { name, arguments: args } = request.params;
+  const name = request.params.name;
+  const args = request.params.arguments ?? {};
 
   try {
     if (name === 'get_orbital_elements') {
@@ -492,6 +493,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     throw new Error(`Unknown tool: ${name}`);
   } catch (error) {
     return {
+      isError: true,
       content: [
         {
           type: 'text',
