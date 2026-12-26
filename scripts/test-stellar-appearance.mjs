@@ -79,7 +79,7 @@ chrome = spawn(process.env.CHROME_PATH || '/usr/bin/chromium', ['--headless', '-
       phase.show(); phase.setOpacity?.(1);
       if (bh) {
         phase.update(0,12,camera.position,DEFAULT_CONSTANTS,1.55,false,1);
-        const distance = name.endsWith('wide') ? 34 : 8.4;
+        const distance = name.endsWith('wide') ? 160 : 8.4;
         const elevation = name.endsWith('face') ? 1.5 : name.endsWith('edge') ? 0.02 : 0.2;
         camera.position.set(0, Math.sin(elevation)*distance, Math.cos(elevation)*distance).applyEuler(phase.blackHoleGroup.rotation);
         camera.lookAt(0,0,0); if (name.endsWith('behind')) camera.lookAt(camera.position.clone().multiplyScalar(2));
