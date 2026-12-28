@@ -25,7 +25,7 @@ export type StellarPhase =
 
 export type SpectralClass = 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M';
 
-export type RemnantType = 'white_dwarf' | 'neutron_star' | 'black_hole';
+type RemnantType = 'white_dwarf' | 'neutron_star' | 'black_hole';
 
 export interface StellarState {
   id: string;

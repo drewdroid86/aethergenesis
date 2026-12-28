@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { colorTempToRGB } from '../physics/math';
 
-export interface StellarSurfaceUniforms {
+interface StellarSurfaceUniforms {
     uColor: { value: THREE.Color };
     uHotColor: { value: THREE.Color };
     uCoolColor: { value: THREE.Color };
@@ -82,7 +82,7 @@ export const GRANULE_SCALE_MAIN_SEQUENCE = 1.0;
 export const GRANULE_SCALE_RED_GIANT = 5.0;
 export const GRANULE_SCALE_PROTOSTAR = 2.0;
 
-export type StellarSurfacePhase = 'main_sequence' | 'red_giant' | 'protostar';
+type StellarSurfacePhase = 'main_sequence' | 'red_giant' | 'protostar';
 
 /**
  * Per-star visual angular rotation rate (rad/s) for surface + corona co-rotation.

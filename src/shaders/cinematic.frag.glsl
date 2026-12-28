@@ -5,7 +5,6 @@ precision mediump float;
 #endif
 
 uniform sampler2D tDiffuse;
-uniform float time;
 varying vec2 vUv;
 
 uniform vec2 uBlackHoleScreenPos;

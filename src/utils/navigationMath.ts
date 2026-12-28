@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { FormattedDistance, RadarContact, TargetWaypoint, AttitudeTelemetry } from '../types/navigation';
 import type { HeroStarSystem } from '../rendering/systems/HeroStarSystem';
 import { computeSpectralClass } from '../simulation/StellarPhysics';
+import { STELLAR_CONSTANTS } from '../core/constants';
 
 // Astronomical Conversion Constants
-export const WORLD_UNITS_PER_AU = 12.0; // Shared Three.js scene scale (1 AU = 12 world units)
-export const AU_TO_KM = 149597870.7; // 1 AU in km
-export const LY_TO_AU = 63241.077;    // 1 Light-Year in AU
-export const PC_TO_LY = 3.26156;      // 1 Parsec in Light-Years
-export const KPC_TO_LY = 3261.56;
+export const WORLD_UNITS_PER_AU = STELLAR_CONSTANTS.VISUALS.SCENE_UNITS_PER_AU; // Shared Three.js scene scale (1 AU = 12 world units)
+const AU_TO_KM = 149597870.7; // 1 AU in km
+const LY_TO_AU = 63241.077;    // 1 Light-Year in AU
+const KPC_TO_LY = 3261.56;
 
 // Reusable scratch vectors to ensure zero GC allocations during high-frequency telemetry updates
 const _camForward = new THREE.Vector3();
@@ -56,7 +56,7 @@ export function formatAdaptiveDistance(distanceUnits: number): FormattedDistance
  * Calculates a dynamic, responsive optical scale bar ruler
  * given the camera's focus distance, FOV, and viewport dimensions.
  */
-export function calculateScaleRuler(
+function calculateScaleRuler(
     camera: THREE.PerspectiveCamera,
     focusDistance: number,
     viewportWidthPx: number

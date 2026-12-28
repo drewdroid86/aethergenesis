@@ -4,7 +4,7 @@
  * pulsar audio pulses, supernova bursts, and timeline UI feedback.
  */
 
-export class CosmicAudioEngine {
+class CosmicAudioEngine {
     private ctx: AudioContext | null = null;
     private masterGain: GainNode | null = null;
     private droneGain: GainNode | null = null;

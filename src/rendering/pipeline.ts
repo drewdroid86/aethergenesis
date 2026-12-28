@@ -21,7 +21,7 @@ const _shadowB = new THREE.Vector3();
 
 export const BH_LENS_MIN_RADIUS_PX = 8;
 export const BH_LENS_FULL_RADIUS_PX = 24;
-export const DEFAULT_VIEWPORT_HEIGHT_PX = 720;
+const DEFAULT_VIEWPORT_HEIGHT_PX = 720;
 
 export function blackHoleScreenRadius(
     massSolar: number,
@@ -209,7 +209,6 @@ export class Pipeline {
     }
 
     public render(appTime: number, _delta: number): void {
-        if (this.cinematicPass.uniforms.time) this.cinematicPass.uniforms.time.value = appTime;
         this.gradePass.uniforms.time.value = appTime;
         this.composer.render();
     }

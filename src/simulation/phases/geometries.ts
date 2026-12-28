@@ -17,14 +17,14 @@ class MagneticCurve extends THREE.Curve<THREE.Vector3> {
 export const BH_DISK_INNER = 1.15;
 export const BH_DISK_OUTER = 4.8;
 export const BH_DISK_THETA_SEGMENTS = 96;
-export const BH_DISK_RADIAL_SEGMENTS = 16;
+const BH_DISK_RADIAL_SEGMENTS = 16;
 /** Geometry radius of GEOMETRIES.blackHoleCore before per-mass scale. */
 export const BH_CORE_RADIUS = 0.5;
 
 /** Unit-luminosity (1 L☉) habitable-zone radii in AU, matching PlanetarySystem (rIn = sqrt(L/1.1), rOut = sqrt(L/0.53)). */
 export const HZ_INNER_AU_AT_UNIT_LUM = Math.sqrt(1 / 1.1);
 export const HZ_OUTER_AU_AT_UNIT_LUM = Math.sqrt(1 / 0.53);
-export const HZ_THETA_SEGMENTS = 96;
+const HZ_THETA_SEGMENTS = 96;
 
 export const GEOMETRIES = {
     nebula: new THREE.SphereGeometry(1, 48, 48),
@@ -45,7 +45,6 @@ export const GEOMETRIES = {
         geo.rotateX(Math.PI / 2);
         return geo;
     })(),
-    supernovaRing: new THREE.TorusGeometry(1, 0.1, 16, 64),
     neutronStar: new THREE.SphereGeometry(0.1, 32, 32),
     pulsarBeam1: (() => {
         const geo = new THREE.CylinderGeometry(0.02, 0.02, 3, 8);

@@ -12,7 +12,7 @@ import {
 } from '../../utils/performance';
 import { Engine } from '../../core/engine';
 
-export interface PerformanceDiagnostics {
+interface PerformanceDiagnostics {
     fps: number;
     onePercentLow: number;
     frameTime: number;

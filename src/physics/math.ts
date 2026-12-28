@@ -1,22 +1,5 @@
 import * as THREE from 'three';
 
-// BOLT OPTIMIZATION: Box-Muller transform generates two values at once.
-let _nextGaussian: number | null = null;
-export function randomGaussian(mean = 0, stdev = 1) {
-  if (_nextGaussian !== null) {
-    const z = _nextGaussian;
-    _nextGaussian = null;
-    return z * stdev + mean;
-  }
-  const u = 1 - Math.random();
-  const v = Math.random();
-  const r = Math.sqrt(-2.0 * Math.log(u));
-  const angle = 2.0 * Math.PI * v;
-  const z = r * Math.cos(angle);
-  _nextGaussian = r * Math.sin(angle);
-  return z * stdev + mean;
-}
-
 /**
  * 32-bit seeded pseudo-random number generator (Mulberry32).
  * Returns a function that produces deterministic pseudo-random floats in [0, 1).
