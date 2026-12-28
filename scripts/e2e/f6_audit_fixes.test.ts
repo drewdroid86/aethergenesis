@@ -366,17 +366,19 @@ test('F6-18: black hole shadow authority scales meshes and the arch is not prima
   const disk = phase.blackHoleGroup.getObjectByName('bhDisk') as THREE.Mesh;
   const wrap = phase.blackHoleGroup.getObjectByName('bhWrap') as THREE.Mesh;
   const core = phase.blackHoleGroup.getObjectByName('bhCore') as THREE.Mesh;
-  const lens = phase.blackHoleGroup.getObjectByName('bhLocalLens') as THREE.Mesh;
-  assert.ok(disk && wrap && core && lens, 'core, disk, secondary wrap, and muted local lens must exist');
+  assert.ok(disk && wrap && core, 'core, disk, and secondary wrap must exist');
   assert.ok(Math.abs(disk.scale.x - 1) < 1e-4, 'Cygnus disk scale is 1');
   assert.ok(Math.abs(wrap.scale.x - disk.scale.x) < 1e-6, 'wrap shares the disk scale');
   const coreScale = (cyg * BH_CORE_FILL) / BH_CORE_RADIUS;
   assert.ok(Math.abs(core.scale.x - coreScale) < 1e-3, `core scale ${core.scale.x} vs ${coreScale}`);
-  assert.strictEqual(lens.visible, false, 'local lens mesh stays hidden');
+  assert.strictEqual(phase.blackHoleGroup.getObjectByName('bhLocalLens'), undefined);
   assert.strictEqual(phase.blackHoleGroup.getObjectByName('bhArch'), undefined);
   for (const child of phase.blackHoleGroup.children) {
     const mat = (child as THREE.Mesh).material as THREE.Material | undefined;
-    if (mat) assert.notStrictEqual(mat.name, 'RemnantBlackHoleArchMaterial');
+    if (mat) {
+      assert.notStrictEqual(mat.name, 'RemnantBlackHoleArchMaterial');
+      assert.notStrictEqual(mat.name, 'RemnantGravitationalLensingMaterial');
+    }
   }
   phase.setMass(40);
   const expected = blackHoleShadowRadius(40) / BH_DISK_INNER;
@@ -410,7 +412,7 @@ test('F6-19: Cygnus focus frames the disk off the horizon and the disk plane', (
   assert.ok(remnantSrc.includes('sin(shear * 17.0)'), 'filament harmonics are integers');
   assert.ok(remnantSrc.includes('smoothstep(0.04, 0.45, vCurl)'), 'under-image fades with the curl weight');
   assert.ok(!remnantSrc.includes('shear * 2.6') && !remnantSrc.includes('shear * 1.15'), 'non-integer shear harmonics are gone');
-  assert.ok(remnantSrc.includes('lensSphere.visible = false'));
+  assert.ok(!remnantSrc.includes('bhLocalLens'));
   assert.ok(!remnantSrc.includes('bhArchMesh'));
   const cine = fs.readFileSync('src/shaders/cinematic.frag.glsl', 'utf8');
   assert.ok(cine.includes('if (uLensingStrength > 0.001)'));

@@ -1,6 +1,6 @@
 import { PHASE_NAMES, PHASES, STELLAR_CONSTANTS } from '../core/constants';
 
-export interface HudPhaseStarInput {
+interface HudPhaseStarInput {
     phase: number;
     mass: number;
     t: number;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export interface DysonSwarmOptions {
+interface DysonSwarmOptions {
     count?: number;
     minRadius?: number;
     maxRadius?: number;

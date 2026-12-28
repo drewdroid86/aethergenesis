@@ -86,7 +86,7 @@ function assignStableId(body: OrbitalBody): void {
     claimId(candidate);
 }
 
-export interface RosterEntry {
+interface RosterEntry {
     id: string;
     type: string;
     catalogId?: string;

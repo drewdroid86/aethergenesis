@@ -1,6 +1,6 @@
 import React, { ReactNode } from 'react';
 
-export interface BottomHudProps {
+interface BottomHudProps {
     left?: ReactNode;
     center?: ReactNode;
     right?: ReactNode;

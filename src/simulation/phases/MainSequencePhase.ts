@@ -17,12 +17,12 @@ import { computeLuminosity } from '../StellarPhysics';
 // BOLT: Static scratchpad to eliminate per-frame allocations
 const _scratchPos = new THREE.Vector3();
 
-export const HZ_FADE_DURATION = 0.4;
-export const HZ_DIST_FADE_START = 25;
-export const HZ_DIST_FADE_END = 35;
-export const HZ_LUM_RESCALE_THRESHOLD = 0.05;
+const HZ_FADE_DURATION = 0.4;
+const HZ_DIST_FADE_START = 25;
+const HZ_DIST_FADE_END = 35;
+const HZ_LUM_RESCALE_THRESHOLD = 0.05;
 
-export interface HabitableZoneBounds {
+interface HabitableZoneBounds {
     innerAU: number;
     outerAU: number;
     innerScene: number;

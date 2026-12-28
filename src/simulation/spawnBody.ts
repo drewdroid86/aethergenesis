@@ -14,7 +14,7 @@ const G_MU = 4.0 * Math.PI * Math.PI;
 /** Spawn velocity intent. `orbit` enters a circular orbit; `drop` falls straight in. */
 export type SpawnMode = 'orbit' | 'drop';
 
-export interface SpawnRequest {
+interface SpawnRequest {
     /** Spawn position in AU, worker frame (ecliptic z=0 (X-Y) plane for taps). */
     position_au: Vector3;
     /** Central mass in solar masses — pass the star's phase-aware currentMass. */
@@ -35,7 +35,7 @@ export const MIN_SPAWN_RADIUS_AU = 0.05;
 let spawnCounter = 1;
 
 /** Next deterministic spawn id (`spawned_1`, `spawned_2`, …). */
-export function nextSpawnId(): string {
+function nextSpawnId(): string {
     return `spawned_${spawnCounter++}`;
 }
 
@@ -65,7 +65,7 @@ export function circularOrbitSpeed(radius_au: number, centralMass_solar: number)
  * `position` in the worker X-Y ecliptic plane (z=0): t = normalize(zUp × p).
  * Degenerate when p is on the z-axis — falls back to +x (deterministic, documented).
  */
-export function progradeDirection(position: Vector3): Vector3 {
+function progradeDirection(position: Vector3): Vector3 {
     // zUp × p for zUp=(0,0,1): (-py, px, 0)
     const tx = -position.y;
     const ty = position.x;
@@ -78,7 +78,7 @@ export function progradeDirection(position: Vector3): Vector3 {
  * Clamp a spawn position out to MIN_SPAWN_RADIUS_AU (preserving direction;
  * +x when the input is the zero vector). Deterministic — no randomness.
  */
-export function clampSpawnRadius(position: Vector3): Vector3 {
+function clampSpawnRadius(position: Vector3): Vector3 {
     const r = Math.sqrt(
         position.x * position.x + position.y * position.y + position.z * position.z
     );

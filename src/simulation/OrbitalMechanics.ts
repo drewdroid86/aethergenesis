@@ -19,7 +19,7 @@ export interface OrbitalBody {
     tailActive?: boolean;
 }
 
-export interface KeplerianElements {
+interface KeplerianElements {
     semiMajorAxis_au: number;
     eccentricity: number;
     inclination_deg: number;
@@ -70,7 +70,7 @@ export function solveKepler(M: number, e: number, tolerance: number = 1e-6, maxI
  * @param maxIter Maximum iterations
  * @returns Hyperbolic Anomaly (H) in radians
  */
-export function solveHyperbolicKepler(M: number, e: number, tolerance: number = 1e-6, maxIter: number = 30): number {
+function solveHyperbolicKepler(M: number, e: number, tolerance: number = 1e-6, maxIter: number = 30): number {
     if (!Number.isFinite(M) || !Number.isFinite(e) || e <= 1 || !Number.isFinite(tolerance) || tolerance <= 0) return NaN;
     let H = Math.asinh(M / e);
     let F = e * Math.sinh(H) - H - M;
@@ -207,7 +207,7 @@ export function keplerianToCartesian(elements: KeplerianElements, centralMass_so
  * by PlanetarySystem.proceduralOrbits. Kept structural (not imported) so this
  * pure module stays free of rendering dependencies.
  */
-export interface GeneratedPlanetOrbit {
+interface GeneratedPlanetOrbit {
     semiMajorAxis_au: number;
     phaseOffset: number;
     type: number;
@@ -244,29 +244,4 @@ export function buildWorkerBodiesFromOrbits(orbits: GeneratedPlanetOrbit[], cent
             velocity_au_yr: cartesian.velocity
         };
     });
-}
-
-/**
- * Computes Habitable Zone boundaries based on Kopparapu et al. 2013 (simplified).
- * @param luminositySolar Luminosity of the star in solar units
- * @returns Inner and Outer boundaries in AU
- */
-export function computeHabitableZone(luminositySolar: number): { innerAU: number, outerAU: number } {
-    if (luminositySolar <= 0) return { innerAU: 0, outerAU: 0 };
-    return {
-        innerAU: Math.sqrt(luminositySolar / 1.1),
-        outerAU: Math.sqrt(luminositySolar / 0.53)
-    };
-}
-
-/**
- * Checks comet activity thresholds based on solar distance.
- * @param distanceAU Distance to the star in AU
- * @returns Coma and Tail activity status
- */
-export function computeCometActivity(distanceAU: number): { comaActive: boolean, tailActive: boolean } {
-    return {
-        comaActive: distanceAU < 3.0,
-        tailActive: distanceAU < 2.5
-    };
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { StellarState } from '../../simulation/StellarPhysics';
 import { solveKepler } from '../../simulation/OrbitalMechanics';
+import { STELLAR_CONSTANTS } from '../../core/constants';
 
 const COMET_VS = `
 attribute float cScale;
@@ -151,7 +152,7 @@ void main() {
 }
 `;
 
-export const COMET_WORLD_UNITS_PER_AU = 12.0;
+export const COMET_WORLD_UNITS_PER_AU = STELLAR_CONSTANTS.VISUALS.SCENE_UNITS_PER_AU;
 
 const COMETS_DATA = [
 { a: 8.0,  e: 0.967, i: 162.2, p: 75.3  },

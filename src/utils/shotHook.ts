@@ -14,11 +14,11 @@ export const SHOT_MIN_STABLE_FRAMES = 15;
 const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 const OBJECT_URL_REVOKE_DELAY_MS = 10_000;
 
-export interface ShotConfig {
+interface ShotConfig {
     delayMs: number;
 }
 
-export interface ShotRenderTarget {
+interface ShotRenderTarget {
     appTime: number;
     pipeline: {
         render(appTime: number, delta: number): void;
@@ -32,14 +32,14 @@ export interface ShotRenderTarget {
     };
 }
 
-export interface ShotHook {
+interface ShotHook {
     readonly config: ShotConfig;
     readonly captured: boolean;
     onFrame(target: ShotRenderTarget, nowMs?: number): boolean;
     cancel(): void;
 }
 
-export interface ShotHookOptions {
+interface ShotHookOptions {
     minFrames?: number;
     onCapture?: (dataUrl: string, filename: string) => void;
     now?: () => number;
@@ -80,7 +80,7 @@ export function formatShotFilename(date: Date = new Date()): string {
 }
 
 /** Decodes a PNG data URL into a `Blob` so large high-DPI captures download via object URL. */
-export function dataUrlToPngBlob(dataUrl: string): Blob | null {
+function dataUrlToPngBlob(dataUrl: string): Blob | null {
     if (!dataUrl.startsWith(PNG_DATA_URL_PREFIX) || dataUrl.length <= PNG_DATA_URL_PREFIX.length) {
         return null;
     }
@@ -100,7 +100,7 @@ export function dataUrlToPngBlob(dataUrl: string): Blob | null {
 }
 
 /** Triggers a browser PNG file download for the captured canvas data URL. */
-export function downloadPngDataUrl(dataUrl: string, filename: string): boolean {
+function downloadPngDataUrl(dataUrl: string, filename: string): boolean {
     if (!dataUrl.startsWith(PNG_DATA_URL_PREFIX) || dataUrl.length <= PNG_DATA_URL_PREFIX.length) {
         return false;
     }

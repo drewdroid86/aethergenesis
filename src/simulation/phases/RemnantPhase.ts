@@ -572,9 +572,6 @@ export class RemnantPhase implements PhaseComponent {
     private _bhPreset: BlackHolePreset = DEFAULT_BLACK_HOLE_PRESET;
     private _camLocal = new THREE.Vector3();
 
-    private _lensMat?: THREE.ShaderMaterial;
-    private _lensMesh?: THREE.Mesh;
-
     // BOLT: Shared materials cached to eliminate per-frame O(N) loops and lookups
     public nsMat!: THREE.MeshBasicMaterial;
     private tubeMat!: THREE.MeshBasicMaterial;
@@ -628,10 +625,6 @@ export class RemnantPhase implements PhaseComponent {
         const diskScale = shadow / BH_DISK_INNER;
         this.bhDiskMesh?.scale.setScalar(diskScale);
         this.bhWrapMesh?.scale.setScalar(diskScale);
-        if (this._lensMesh) {
-            this._lensMesh.visible = false;
-            this._lensMesh.scale.setScalar(shadow);
-        }
     }
 
     private syncDiskMaterial(
@@ -835,70 +828,6 @@ export class RemnantPhase implements PhaseComponent {
         this.blackHoleGroup.add(jetNorth);
         this.blackHoleGroup.add(jetSouth);
         this.bhJetMeshes = [jetNorth, jetSouth];
-
-        // Gravitational lensing sphere using shared mainSeq geometry scaled
-        const lensMat = new THREE.ShaderMaterial({
-            uniforms: {
-                uTime: { value: 0 },
-                uStrength: { value: 0.0 },
-                tBackground: { value: null },
-                uOpacity: { value: 1.0 }
-            },
-            vertexShader: `
-                varying vec3 vNormal;
-                varying vec3 vWorldPos;
-                void main() {
-                    vNormal = normalize(mat3(modelMatrix) * normal);
-                    vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                }
-            `,
-            fragmentShader: `
-                #ifdef GL_FRAGMENT_PRECISION_HIGH
-                precision highp float;
-                #else
-                precision mediump float;
-                #endif
-
-                uniform float uTime;
-                uniform float uStrength;
-                uniform float uOpacity;
-                varying vec3 vNormal;
-                varying vec3 vWorldPos;
-                void main() {
-                    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-                    float rim = 1.0 - max(0.0, dot(normalize(vNormal), viewDir));
-                    float photonRing = pow(rim, 8.0) * uStrength;
-                    float innerRing = pow(max(0.0, rim - 0.85), 3.0) * uStrength * 2.0;
-                    // Photon ring color — hot plasma orange-white
-                    vec3 ringColor = mix(
-                        vec3(1.0, 0.5, 0.1),
-                        vec3(1.0, 0.95, 0.8),
-                        innerRing
-                    );
-                    // Shadow region — pure black event horizon
-                    float shadow = 1.0 - smoothstep(0.0, 0.3, rim);
-                    float alpha = (photonRing + innerRing) * (1.0 - shadow * 0.95);
-                    gl_FragColor = vec4(ringColor, clamp(alpha, 0.0, 1.0) * uOpacity);
-                }
-            `,
-            transparent: true,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-        });
-        lensMat.name = 'RemnantGravitationalLensingMaterial';
-        lensMat.customProgramCacheKey = () => 'remnant_gravitational_lensing_material';
-        const lensSphere = new THREE.Mesh(GEOMETRIES.mainSeq, lensMat);
-        lensSphere.name = 'bhLocalLens';
-        // Cinematic pass owns the photon ring and the screen-space warp.
-        // This sphere's rim stacked a second ring and a second lens on top.
-        lensSphere.visible = false;
-        lensMat.uniforms.uStrength.value = 0;
-        lensMat.uniforms.uOpacity.value = 0;
-        this._lensMat = lensMat;
-        this._lensMesh = lensSphere;
-        this.blackHoleGroup.add(lensSphere);
-        this.applyShadowAuthority();
         this.applyBlackHolePreset();
 
         this.parent.add(this.blackHoleGroup);

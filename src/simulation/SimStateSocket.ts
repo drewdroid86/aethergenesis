@@ -4,14 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { StellarState as CoreStellarState } from './StellarPhysics';
 import { isOriginAllowed } from '../utils/security';
 
-export interface StellarState extends Omit<CoreStellarState, 'phase' | 'spectralClass' | 'remnantType'> {
+interface StellarState extends Omit<CoreStellarState, 'phase' | 'spectralClass' | 'remnantType'> {
     phase: string;
     spectralClass: string;
     remnantType?: string;
     sim_time_yr: number;
 }
 
-export interface OrbitalState {
+interface OrbitalState {
     body_id: string;
     catalog_id?: string;
     body_type: string;
@@ -24,7 +24,7 @@ export interface OrbitalState {
     sim_time_yr?: number;
 }
 
-export interface AstrobiologyState {
+interface AstrobiologyState {
     planet_id: string;
     orbitalScore: number;
     thermalScore: number;
@@ -38,21 +38,20 @@ export interface AstrobiologyState {
     sim_time_yr: number;
 }
 
-export interface SimBroadcast {
+interface SimBroadcast {
     timestamp_ms: number;
     stellar: StellarState;
     orbital: OrbitalState[];
     astrobiology: AstrobiologyState[];
 }
 
-export interface SimEvent {
+interface SimEvent {
     event: string;
     sessionId?: string;
     target_id?: string;
     parameters?: Record<string, unknown>;
 }
 
-const handlers: ((event: SimEvent) => void)[] = [];
 const clients = new Set<WebSocket>();
 const sessionsById = new Map<string, WebSocket>();
 const sessionIdBySocket = new Map<WebSocket, string>();
@@ -104,18 +103,7 @@ const clientMetadataMap = new Map<WebSocket, ClientMetadata>();
 const RATE_LIMIT_WINDOW_MS = 10000; // 10 seconds
 const MAX_MESSAGES_PER_WINDOW = 100;
 
-export function registerEventHandler(handler: (event: SimEvent) => void): void {
-    handlers.push(handler);
-}
-
-export function unregisterEventHandler(handler: (event: SimEvent) => void): void {
-    const index = handlers.indexOf(handler);
-    if (index > -1) {
-        handlers.splice(index, 1);
-    }
-}
-
-export function broadcastSimState(state: SimBroadcast, exclude?: WebSocket, sessionId?: string): void {
+function broadcastSimState(state: SimBroadcast, exclude?: WebSocket, sessionId?: string): void {
     if (!wss) return;
     try {
         // Security: Defensive entity clamping to prevent DoS via broadcast amplification
@@ -359,23 +347,14 @@ export function initWebSocketServer(server: http.Server, allowedOrigins: string[
                     if (target_id !== undefined && typeof target_id !== 'string') return;
                     if (parameters !== undefined && (typeof parameters !== 'object' || parameters === null || Array.isArray(parameters))) return;
 
-                    // Dispatch incoming event to handlers
+                    // Dispatch incoming event to targeted browser session
                     const simEvent: SimEvent = {
                         event: eventName,
                         sessionId,
                         target_id: target_id as string | undefined,
                         parameters: parameters as Record<string, unknown> | undefined
                     };
-                    
-                    // Trigger registered local handlers
-                    handlers.forEach(handler => {
-                        try {
-                            handler(simEvent);
-                        } catch {
-                            // Suppressed
-                        }
-                    });
-                    
+
                     // Deliver event only to the targeted browser session
                     const targetSocket = sessionsById.get(sessionId);
                     if (targetSocket && targetSocket.readyState === WebSocket.OPEN) {

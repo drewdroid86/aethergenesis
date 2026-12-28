@@ -25,7 +25,7 @@ import type { HudCoordRefs } from '../../utils/hooks/useSimulation';
 const _deckCamForward = new THREE.Vector3();
 const _deckToStar = new THREE.Vector3();
 
-export interface NavigationDeckProps {
+interface NavigationDeckProps {
     camera: THREE.PerspectiveCamera | null;
     stars: HeroStarSystem[];
     activeStarCount?: number;
@@ -362,7 +362,7 @@ export const NavigationDeck: React.FC<NavigationDeckProps> = ({
     );
 };
 
-export interface FlightDeckTelemetryProps {
+interface FlightDeckTelemetryProps {
     camera: THREE.PerspectiveCamera | null;
     selectedStar?: HeroStarSystem | null;
     telemetry?: AttitudeTelemetry;
@@ -450,7 +450,7 @@ export const FlightDeckTelemetry: React.FC<FlightDeckTelemetryProps> = ({
     );
 };
 
-export interface TacticalFlightDeckProps {
+interface TacticalFlightDeckProps {
     camera: THREE.PerspectiveCamera | null;
     stars: HeroStarSystem[];
     selectedStar: HeroStarSystem | null;
@@ -470,7 +470,7 @@ export interface TacticalFlightDeckProps {
  * Self-contained bottom-right tactical flight deck cluster (TargetLockHUD + TacticalRadar).
  * Designed to slot into BottomHud's right prop alongside action buttons.
  */
-export const TacticalFlightDeck: React.FC<TacticalFlightDeckProps> = ({
+const TacticalFlightDeck: React.FC<TacticalFlightDeckProps> = ({
     camera,
     stars,
     selectedStar,

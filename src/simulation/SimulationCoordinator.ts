@@ -1,27 +1,8 @@
 import { Engine } from '../core/engine';
 import { AstrobiologyEngine, HabitabilityState } from './AstrobiologyEngine';
-import { computeSpectralClass, SpectralClass, StellarPhase } from './StellarPhysics';
+import { computeSpectralClass, StellarPhase } from './StellarPhysics';
 
-export interface StellarStateData {
-    id: string;
-    initialMass_solar: number;
-    metallicity_Z: number;
-    age_yr: number;
-    mass_solar: number;
-    luminosity_solar: number;
-    radius_solar: number;
-    temperature_K: number;
-    phase: StellarPhase;
-    spectralClass: SpectralClass;
-    absoluteMagnitude: number;
-    hrPosition: {
-        logT: number;
-        logL: number;
-    };
-    sim_time_yr: number;
-}
-
-export interface OrbitalStateData {
+interface OrbitalStateData {
     body_id: string;
     catalog_id?: string;
     body_type: string;
@@ -32,15 +13,8 @@ export interface OrbitalStateData {
     tail_vector: { x: number; y: number; z: number } | null;
 }
 
-export interface AstrobiologyStateData extends HabitabilityState {
+interface AstrobiologyStateData extends HabitabilityState {
     sim_time_yr?: number;
-}
-
-export interface SimStatePayload {
-    timestamp_ms: number;
-    stellar: StellarStateData;
-    orbital: OrbitalStateData[];
-    astrobiology: AstrobiologyStateData[];
 }
 
 export class SimulationCoordinator {

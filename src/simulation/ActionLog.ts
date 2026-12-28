@@ -25,14 +25,14 @@ export type SimulationEventType =
     | 'SUPERNOVA'
     | 'PHASE_TRANSITION';
 
-export interface Vec3Like {
+interface Vec3Like {
     x: number;
     y: number;
     z: number;
 }
 
 /** JSON-serializable payload carried by every event. */
-export interface SimulationEventPayload {
+interface SimulationEventPayload {
     cosmicAge: number;
     wallTimestamp: number;
     actorId?: string;
@@ -49,18 +49,18 @@ export interface SimulationEventPayload {
  * `seq` is an optional producer-local sequence number (the n-body worker
  * stamps it) so tests can assert worker→main ordering.
  */
-export interface SimulationEventInput extends SimulationEventPayload {
+interface SimulationEventInput extends SimulationEventPayload {
     type: SimulationEventType;
     seq?: number;
 }
 
 /** A stored event: the input plus its monotonic id. */
-export interface SimulationEvent extends SimulationEventPayload {
+interface SimulationEvent extends SimulationEventPayload {
     type: SimulationEventType;
     eventId: number;
 }
 
-export type ActionLogListener = (event: SimulationEvent) => void;
+type ActionLogListener = (event: SimulationEvent) => void;
 
 const MAX_ACTION_LOG_EVENTS = 2000;
 

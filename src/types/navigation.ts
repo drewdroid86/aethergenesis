@@ -1,4 +1,4 @@
-export type NavDistanceUnit = 'km' | 'AU' | 'ly' | 'kpc';
+type NavDistanceUnit = 'km' | 'AU' | 'ly' | 'kpc';
 
 export interface FormattedDistance {
     value: number;

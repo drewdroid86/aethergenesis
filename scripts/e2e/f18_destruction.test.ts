@@ -117,7 +117,7 @@ test('F18: background blast uses stable preset ids and keeps distant worlds inta
     system.dispose();
 });
 
-test('F18: shader & material hygiene (Debris cache key, Protostar depthWrite, Pulsar beam fade, lifeGlow guard, dead math.ts removed)', async () => {
+test('F18: shader & material hygiene (Debris cache key, Protostar depthWrite, Pulsar beam fade, dead lifeGlow & math.ts removed)', async () => {
     const { existsSync, readFileSync } = await import('node:fs');
     const parent = new THREE.Group();
     const effect = new DestructionEffects(parent);
@@ -133,8 +133,11 @@ test('F18: shader & material hygiene (Debris cache key, Protostar depthWrite, Pu
     const protostarSrc = readFileSync('src/simulation/phases/ProtostarPhase.ts', 'utf8');
     assert.match(protostarSrc, /blending:\s*THREE\.AdditiveBlending,\s*depthWrite:\s*false/, 'additive ProtostarPhase material must set depthWrite: false');
 
-    const lifeGlowSrc = readFileSync('src/shaders/lifeGlow.vert.glsl', 'utf8');
-    assert.match(lifeGlowSrc, /mvPosition\.z\s*>=\s*-0\.1/, 'lifeGlow.vert.glsl must cull vertices behind the camera');
+    assert.equal(existsSync('src/shaders/lifeGlow.vert.glsl'), false, 'unused dead shader src/shaders/lifeGlow.vert.glsl must stay removed');
+    assert.equal(existsSync('src/shaders/lifeGlow.frag.glsl'), false, 'unused dead shader src/shaders/lifeGlow.frag.glsl must stay removed');
+    const stellarRegistrySrc = readFileSync('src/rendering/shaders/stellar.ts', 'utf8');
+    assert.equal(stellarRegistrySrc.includes('starVertexShader'), false, 'dead export starVertexShader must stay removed');
+    assert.equal(stellarRegistrySrc.includes('starFragmentShader'), false, 'dead export starFragmentShader must stay removed');
 
     assert.equal(existsSync('src/utils/math.ts'), false, 'unused dead file src/utils/math.ts must stay removed');
 });

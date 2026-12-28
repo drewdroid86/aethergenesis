@@ -3,7 +3,7 @@ import { Activity, Check, Copy, Crosshair, Navigation, Pause, Play, Plus, Search
 import { audioEngine } from '../audio/AudioEngine';
 import { DYNAMICS_RATE, type TimeScaleMode } from '../constants/simulation';
 
-export interface HudProps {
+interface HudProps {
     uiRefs: {
         hudX: React.RefObject<HTMLSpanElement | null>;
         hudY: React.RefObject<HTMLSpanElement | null>;
@@ -397,7 +397,7 @@ export const Hud: React.FC<HudProps> = ({
     );
 };
 
-export interface CosmicAgeCardProps {
+interface CosmicAgeCardProps {
     cosmicAge: number;
     isPlayingCosmic: boolean;
     setIsPlayingCosmic: (playing: boolean) => void;
